@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  activeLlmModelName,
   config,
   hasDeepSeek,
   hasLlm,
@@ -80,7 +81,7 @@ async function requestCompletion(
   if (!hasDeepSeek()) throw new Error('DEEPSEEK_UNAVAILABLE')
 
   const res = await postCompletion({
-    model: config.deepseekModel,
+    model: activeLlmModelName(),
     temperature: options.temperature,
     max_tokens: options.maxTokens ?? 800,
     ...(options.responseFormat ? { response_format: options.responseFormat } : {}),

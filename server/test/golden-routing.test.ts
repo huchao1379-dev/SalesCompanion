@@ -123,9 +123,10 @@ describe('envelope + pipeline manifest', () => {
     const capture = resolvePipeline('capture_visit')
     assert.ok(capture)
     assert.equal(capture!.mode, 'sequential')
-    assert.ok(capture!.agents.includes('EntityExtract'))
-    assert.ok(capture!.agents.includes('ActivitySupervisor'))
-    assert.ok(capture!.agents.includes('OpportunitySupervisor'))
+    // Phased visit workflow: opportunity agents run after step-1 confirm.
+    assert.deepEqual(capture!.agents, ['EntityExtract', 'ActivityCreate', 'ActivitySupervisor'])
+    assert.ok(!capture!.agents.includes('OpportunityCreate'))
+    assert.ok(!capture!.agents.includes('OpportunitySupervisor'))
 
     const query = resolvePipeline('query_account')
     assert.ok(query)

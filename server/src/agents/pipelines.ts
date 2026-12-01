@@ -12,15 +12,10 @@ import type { Intent } from '../types.js'
  * fall through to `findAgentForIntent`.
  */
 export const PIPELINE_MANIFEST: Partial<Record<Intent, PipelineDef>> = {
+  // Opportunity matching / supervisor run after step-1 confirm (see visitWorkflow).
   capture_visit: {
     mode: 'sequential',
-    agents: [
-      'EntityExtract',
-      'ActivityCreate',
-      'OpportunityCreate',
-      'ActivitySupervisor',
-      'OpportunitySupervisor',
-    ],
+    agents: ['EntityExtract', 'ActivityCreate', 'ActivitySupervisor'],
   },
   query_account: {
     mode: 'fanout',

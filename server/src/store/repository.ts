@@ -49,6 +49,17 @@ export interface SalesRepository {
   listAllDrafts(): Promise<Array<ActivityDraft | OpportunityDraft>>
   upsertActivity(draft: ActivityDraft): Promise<ActivityDraft>
   upsertOpportunityDraft(draft: OpportunityDraft): Promise<OpportunityDraft>
+  /** Whitelist patch for confirmed opportunity records (workflow step 2). */
+  patchOpportunityFields(
+    id: string,
+    fields: {
+      stage?: string
+      quantity?: number
+      amount?: number
+      closeDate?: string
+      linkedActivityId?: string
+    },
+  ): Promise<OpportunityRecord>
   confirmAndSync(idempotencyKey: string, options?: { fail?: boolean }): Promise<ActivityDraft | OpportunityDraft | null>
   discardDraft(idempotencyKey: string): Promise<ActivityDraft | OpportunityDraft | null>
   writeLog(row: InvocationLogInput): Promise<InvocationLog>

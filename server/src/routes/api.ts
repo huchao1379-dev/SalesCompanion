@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import {
+  activeLlmModelLabel,
   activeLlmModelName,
   config,
   hasCopilotStudioConfig,
@@ -10,7 +11,9 @@ import {
   hasVisionModel,
   hasWebFetch,
   hasWebSearch,
+  listAvailableLlmModels,
   resolveSpeechProvider,
+  setActiveLlmModel,
 } from '../config.js'
 import { issueIFlytekIatTicket } from '../speech/iflytek.js'
 import { mountIFlytekHttpSessionRoutes } from '../speech/iflytekHttpSession.js'
@@ -23,6 +26,15 @@ import { getCatalogSummary, ensureAgentsRegistered } from '../agents/catalog.js'
 import { generateActivityInsight } from '../agents/activityInsight.agent.js'
 import { generateOpportunityInsight } from '../agents/opportunityInsight.agent.js'
 import type { DraftPayload, OrchestratorAttachment } from '../types.js'
+import { parseConversationContext } from '../workflow/conversationContext.js'
+import { isWorkflowError } from '../workflow/errors.js'
+import {
+  confirmWorkflowStep,
+  loadWorkflowForConversation,
+  patchWorkflowStep,
+  retryWorkflowStep,
+  skipWorkflowStep,
+} from '../workflow/visitWorkflow.js'
 
 function normalizeAttachments(raw: unknown): OrchestratorAttachment[] {
   if (!Array.isArray(raw)) return []
@@ -61,6 +73,8 @@ apiRouter.get('/health', async (_req, res) => {
     openai: hasOpenAI(),
     llm: hasLlm(),
     llmModel: hasLlm() ? activeLlmModelName() : undefined,
+    llmModelLabel: activeLlmModelLabel(),
+    llmModels: listAvailableLlmModels(),
     /** Key/config present — does not prove api.openai.com is reachable from this host. */
     llmConfigured: hasLlm(),
     vision: hasVisionModel(),
@@ -91,6 +105,34 @@ apiRouter.get('/health', async (_req, res) => {
       speechTtsIFlytek: hasIFlytek(),
     },
   })
+})
+
+/** Switch the active chat LLM model for this server process (in-memory). */
+apiRouter.put('/llm/model', (req, res) => {
+  if (!hasLlm()) {
+    res.status(503).json({ error: 'LLM_UNAVAILABLE', detail: '当前未配置可用的 LLM' })
+    return
+  }
+  const model = typeof req.body?.model === 'string' ? req.body.model.trim() : ''
+  if (!model) {
+    res.status(400).json({ error: 'MODEL_REQUIRED', detail: '请提供 model' })
+    return
+  }
+  try {
+    const selected = setActiveLlmModel(model)
+    res.json({
+      ok: true,
+      llmModel: selected.id,
+      llmModelLabel: selected.label,
+      llmModels: listAvailableLlmModels(),
+    })
+  } catch {
+    res.status(400).json({
+      error: 'UNKNOWN_MODEL',
+      detail: `不支持的模型：${model}`,
+      llmModels: listAvailableLlmModels(),
+    })
+  }
 })
 
 /**
@@ -554,9 +596,146 @@ apiRouter.get('/conversations/:sessionKey', async (req, res) => {
   }
   res.json({
     ...conv,
-    context: JSON.parse(conv.contextJson),
+    context: parseConversationContext(conv.contextJson),
     messages: JSON.parse(conv.messagesJson),
   })
+})
+
+function readConversationId(body: unknown) {
+  if (!body || typeof body !== 'object') return ''
+  const record = body as Record<string, unknown>
+  return String(record.conversationId || '').trim()
+}
+
+function readExpectedVersion(body: unknown) {
+  if (!body || typeof body !== 'object') return NaN
+  const record = body as Record<string, unknown>
+  return Number(record.expectedVersion)
+}
+
+function sendWorkflowError(res: import('express').Response, err: unknown) {
+  if (isWorkflowError(err)) {
+    res.status(err.status).json({
+      error: err.message,
+      code: err.code,
+      ...(err.workflow ? { workflow: err.workflow } : {}),
+    })
+    return
+  }
+  res.status(500).json({ error: err instanceof Error ? err.message : 'workflow failed' })
+}
+
+apiRouter.get('/workflows/:workflowId', async (req, res) => {
+  try {
+    const conversationId = String(req.query.conversationId || '').trim()
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' })
+      return
+    }
+    const workflow = await loadWorkflowForConversation(conversationId, req.params.workflowId)
+    res.json({ workflow })
+  } catch (err) {
+    sendWorkflowError(res, err)
+  }
+})
+
+apiRouter.patch('/workflows/:workflowId/steps/:stepId', async (req, res) => {
+  try {
+    const conversationId = readConversationId(req.body)
+    const expectedVersion = readExpectedVersion(req.body)
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' })
+      return
+    }
+    if (!Number.isFinite(expectedVersion)) {
+      res.status(400).json({ error: 'expectedVersion required' })
+      return
+    }
+    const workflow = await patchWorkflowStep({
+      conversationId,
+      workflowId: req.params.workflowId,
+      stepId: req.params.stepId,
+      expectedVersion,
+      payload: req.body?.payload,
+    })
+    res.json({ workflow })
+  } catch (err) {
+    sendWorkflowError(res, err)
+  }
+})
+
+apiRouter.post('/workflows/:workflowId/steps/:stepId/confirm', async (req, res) => {
+  try {
+    const conversationId = readConversationId(req.body)
+    const expectedVersion = readExpectedVersion(req.body)
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' })
+      return
+    }
+    if (!Number.isFinite(expectedVersion)) {
+      res.status(400).json({ error: 'expectedVersion required' })
+      return
+    }
+    const workflow = await confirmWorkflowStep({
+      conversationId,
+      workflowId: req.params.workflowId,
+      stepId: req.params.stepId,
+      expectedVersion,
+      payload: req.body?.payload,
+    })
+    res.json({ workflow })
+  } catch (err) {
+    sendWorkflowError(res, err)
+  }
+})
+
+apiRouter.post('/workflows/:workflowId/steps/:stepId/retry', async (req, res) => {
+  try {
+    const conversationId = readConversationId(req.body)
+    const expectedVersion = readExpectedVersion(req.body)
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' })
+      return
+    }
+    if (!Number.isFinite(expectedVersion)) {
+      res.status(400).json({ error: 'expectedVersion required' })
+      return
+    }
+    const workflow = await retryWorkflowStep({
+      conversationId,
+      workflowId: req.params.workflowId,
+      stepId: req.params.stepId,
+      expectedVersion,
+    })
+    res.json({ workflow })
+  } catch (err) {
+    sendWorkflowError(res, err)
+  }
+})
+
+apiRouter.post('/workflows/:workflowId/steps/:stepId/skip', async (req, res) => {
+  try {
+    const conversationId = readConversationId(req.body)
+    const expectedVersion = readExpectedVersion(req.body)
+    if (!conversationId) {
+      res.status(400).json({ error: 'conversationId required' })
+      return
+    }
+    if (!Number.isFinite(expectedVersion)) {
+      res.status(400).json({ error: 'expectedVersion required' })
+      return
+    }
+    const workflow = await skipWorkflowStep({
+      conversationId,
+      workflowId: req.params.workflowId,
+      stepId: req.params.stepId,
+      expectedVersion,
+      reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+    })
+    res.json({ workflow })
+  } catch (err) {
+    sendWorkflowError(res, err)
+  }
 })
 
 apiRouter.get('/dataverse/status', async (_req, res) => {

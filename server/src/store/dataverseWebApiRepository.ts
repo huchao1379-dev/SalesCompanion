@@ -32,6 +32,7 @@ import {
   oppStageToChoice,
   syncStatusToChoice,
 } from './dataverseSchema.js'
+import { clipDvText, compactHintsJson, compactSourcesJson } from './dataverseTextLimits.js'
 
 type Row = Record<string, unknown>
 
@@ -556,24 +557,25 @@ export class DataverseWebApiRepository implements SalesRepository {
   private activityBody(draft: ActivityDraft): Row {
     const subjectCol = this.c('subject', 'activity')
     const contactLookup = this.c('contactid', 'activity')
+    // Live hc_* Short Text columns are MaxLength=100 — clamp before write.
     const body: Row = {
-      [subjectCol]: draft.subject,
-      [this.c('accountname')]: draft.accountName,
+      [subjectCol]: clipDvText(draft.subject, 850),
+      [this.c('accountname')]: clipDvText(draft.accountName),
       [this.c('type')]: activityTypeToChoice(draft.visitType || 'Visit'),
       [this.c('occurredat')]: draft.occurredAt || null,
       [this.c('scheduledstart')]: draft.scheduledStart || null,
       [this.c('scheduledend')]: draft.scheduledEnd || null,
-      [this.c('summary')]: draft.summary,
+      [this.c('summary')]: clipDvText(draft.summary),
       [this.c('nextfollowupat')]: draft.followUpAt || null,
-      [this.c('sourcetranscript')]: draft.transcript,
+      [this.c('sourcetranscript')]: clipDvText(draft.transcript),
       [this.c('syncstatus')]: syncStatusToChoice(draft.syncStatus),
       [this.c('confidence')]: draft.confidence,
-      [this.c('createdbyagent')]: draft.agentName,
-      [this.c('sourcesjson')]: JSON.stringify(draft.sources ?? []),
-      [this.c('idempotencykey')]: draft.idempotencyKey,
-      [this.c('sapexternalid')]: draft.sapExternalId || null,
-      [this.c('sessionkey')]: draft.sessionKey || null,
-      [this.c('promptversion')]: draft.promptVersion || config.promptVersion,
+      [this.c('createdbyagent')]: clipDvText(draft.agentName),
+      [this.c('sourcesjson')]: compactSourcesJson(draft.sources),
+      [this.c('idempotencykey')]: clipDvText(draft.idempotencyKey),
+      [this.c('sapexternalid')]: clipDvText(draft.sapExternalId),
+      [this.c('sessionkey')]: clipDvText(draft.sessionKey),
+      [this.c('promptversion')]: clipDvText(draft.promptVersion || config.promptVersion),
     }
     // live hc_* schema has no hc_contactname column
     if (this.prefix !== 'hc') {
@@ -598,23 +600,23 @@ export class DataverseWebApiRepository implements SalesRepository {
     const quantityCol = this.c('quantity', 'opportunity')
     const closeCol = this.c('closedate', 'opportunity')
     const body: Row = {
-      [this.c('name')]: draft.name,
-      [this.c('accountname')]: draft.accountName,
-      [this.c('productline')]: draft.productLine,
-      [this.c('productmodel')]: draft.productModel || null,
+      [this.c('name')]: clipDvText(draft.name),
+      [this.c('accountname')]: clipDvText(draft.accountName),
+      [this.c('productline')]: clipDvText(draft.productLine),
+      [this.c('productmodel')]: clipDvText(draft.productModel),
       [quantityCol]: draft.quantity,
       [this.c('amount')]: draft.estimatedValue,
-      [this.c('currencycode')]: draft.currency || 'USD',
+      [this.c('currencycode')]: clipDvText(draft.currency || 'USD'),
       [this.c('stage')]: oppStageToChoice(draft.stage || 'Identify'),
       [this.c('confidencescore')]: draft.confidence,
       [closeCol]: draft.closeDate || null,
       [this.c('syncstatus')]: syncStatusToChoice(draft.syncStatus),
       [this.c('reuseexisting')]: Boolean(draft.reuseExisting),
-      [this.c('supervisorhints')]: JSON.stringify(draft.supervisorHints ?? []),
-      [this.c('idempotencykey')]: draft.idempotencyKey,
-      [this.c('createdbyagent')]: draft.agentName,
-      [this.c('sourcesjson')]: JSON.stringify(draft.sources ?? []),
-      [this.c('externalkey')]: draft.sapExternalId || null,
+      [this.c('supervisorhints')]: compactHintsJson(draft.supervisorHints),
+      [this.c('idempotencykey')]: clipDvText(draft.idempotencyKey),
+      [this.c('createdbyagent')]: clipDvText(draft.agentName),
+      [this.c('sourcesjson')]: compactSourcesJson(draft.sources),
+      [this.c('externalkey')]: clipDvText(draft.sapExternalId),
     }
     if (draft.accountId) {
       body[`${this.c('accountid')}@odata.bind`] = lookupBind(
@@ -637,6 +639,38 @@ export class DataverseWebApiRepository implements SalesRepository {
     return body
   }
 
+  /** Prefer server ids/status; keep full draft text (Short Text columns are write-clamped). */
+  private mergeActivityWrite(draft: ActivityDraft, saved: ActivityDraft): ActivityDraft {
+    return {
+      ...draft,
+      ...saved,
+      summary: draft.summary,
+      transcript: draft.transcript,
+      sources: draft.sources,
+      subject: draft.subject,
+      accountName: draft.accountName,
+      contactName: draft.contactName,
+      agentName: draft.agentName,
+      sessionKey: draft.sessionKey,
+      idempotencyKey: draft.idempotencyKey,
+    }
+  }
+
+  private mergeOpportunityWrite(draft: OpportunityDraft, saved: OpportunityDraft): OpportunityDraft {
+    return {
+      ...draft,
+      ...saved,
+      name: draft.name,
+      accountName: draft.accountName,
+      productLine: draft.productLine,
+      productModel: draft.productModel,
+      sources: draft.sources,
+      supervisorHints: draft.supervisorHints,
+      agentName: draft.agentName,
+      idempotencyKey: draft.idempotencyKey,
+    }
+  }
+
   async upsertActivity(draft: ActivityDraft): Promise<ActivityDraft> {
     const existing = await this.findActivityByKey(draft.idempotencyKey)
     if (existing) {
@@ -645,10 +679,10 @@ export class DataverseWebApiRepository implements SalesRepository {
         existing.id,
         this.activityBody({ ...existing, ...draft, id: existing.id }),
       )
-      return this.mapActivity(row)
+      return this.mergeActivityWrite(draft, this.mapActivity(row))
     }
     const row = await dataverseCreate<Row>(this.set('activity'), this.activityBody(draft))
-    return this.mapActivity(row)
+    return this.mergeActivityWrite(draft, this.mapActivity(row))
   }
 
   async upsertOpportunityDraft(draft: OpportunityDraft): Promise<OpportunityDraft> {
@@ -659,13 +693,47 @@ export class DataverseWebApiRepository implements SalesRepository {
         existing.id,
         this.opportunityDraftBody({ ...existing, ...draft, id: existing.id }),
       )
-      return this.mapOpportunityDraft(row)
+      return this.mergeOpportunityWrite(draft, this.mapOpportunityDraft(row))
     }
     const row = await dataverseCreate<Row>(
       this.set('opportunity'),
       this.opportunityDraftBody(draft),
     )
-    return this.mapOpportunityDraft(row)
+    return this.mergeOpportunityWrite(draft, this.mapOpportunityDraft(row))
+  }
+
+  async patchOpportunityFields(
+    id: string,
+    fields: {
+      stage?: string
+      quantity?: number
+      amount?: number
+      closeDate?: string
+      linkedActivityId?: string
+    },
+  ): Promise<OpportunityRecord> {
+    const body: Row = {}
+    if (fields.stage !== undefined) body[this.c('stage')] = oppStageToChoice(fields.stage)
+    if (fields.quantity !== undefined) {
+      body[this.c('quantity', 'opportunity')] = fields.quantity
+    }
+    if (fields.amount !== undefined) body[this.c('amount')] = fields.amount
+    if (fields.closeDate !== undefined) {
+      body[this.c('closedate', 'opportunity')] = fields.closeDate || null
+    }
+    if (fields.linkedActivityId) {
+      body[`${this.c('linkedactivityid')}@odata.bind`] = lookupBind(
+        this.set('activity'),
+        fields.linkedActivityId,
+      )
+    }
+    if (Object.keys(body).length === 0) {
+      const current = await dataverseGet<Row>(this.set('opportunity'), id)
+      if (!current) throw new Error('Opportunity not found')
+      return this.mapOpportunityRecord(current)
+    }
+    const row = await dataversePatch<Row>(this.set('opportunity'), id, body)
+    return this.mapOpportunityRecord(row)
   }
 
   private async getDraftByKey(

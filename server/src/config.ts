@@ -146,9 +146,71 @@ export function llmSuccessMode(): 'deepseek' | 'openai' {
   return config.aiProvider === 'openai' ? 'openai' : 'deepseek'
 }
 
-export function activeLlmModelName(): string {
+export type LlmModelOption = { id: string; label: string }
+
+const OPENAI_MODEL_OPTIONS: LlmModelOption[] = [
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+  { id: 'gpt-4o', label: 'GPT-4o' },
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini' },
+]
+
+const DEEPSEEK_MODEL_OPTIONS: LlmModelOption[] = [
+  { id: 'deepseek-chat', label: 'DeepSeek Chat' },
+  { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner' },
+  { id: 'deepseek-flash', label: 'DeepSeek Flash (V4.1)' },
+]
+
+/** In-memory override so the chat header can switch models without restarting. */
+let runtimeLlmModelOverride: string | null = null
+
+function defaultLlmModelName(): string {
   if (config.aiProvider === 'openai') return config.openaiModel
-  return config.deepseekModel
+  if (config.aiProvider === 'deepseek') return config.deepseekModel
+  return ''
+}
+
+function labelForModelId(id: string, catalog: LlmModelOption[]): string {
+  return catalog.find((item) => item.id === id)?.label || id
+}
+
+/** Models the active provider can switch between (includes the env default if custom). */
+export function listAvailableLlmModels(): LlmModelOption[] {
+  if (!hasLlm()) return []
+  const catalog =
+    config.aiProvider === 'openai' ? OPENAI_MODEL_OPTIONS : DEEPSEEK_MODEL_OPTIONS
+  const envDefault = defaultLlmModelName()
+  const options = catalog.map((item) => ({ ...item }))
+  if (envDefault && !options.some((item) => item.id === envDefault)) {
+    options.unshift({ id: envDefault, label: envDefault })
+  }
+  return options
+}
+
+export function activeLlmModelName(): string {
+  if (runtimeLlmModelOverride) return runtimeLlmModelOverride
+  return defaultLlmModelName() || 'heuristic'
+}
+
+export function activeLlmModelLabel(): string {
+  if (!hasLlm()) {
+    if (config.aiProvider === 'copilotstudio') return 'Copilot Studio'
+    return '规则模式'
+  }
+  const id = activeLlmModelName()
+  return labelForModelId(id, listAvailableLlmModels())
+}
+
+export function setActiveLlmModel(modelId: string): LlmModelOption {
+  const id = modelId.trim()
+  const available = listAvailableLlmModels()
+  const found = available.find((item) => item.id === id)
+  if (!found) {
+    const err = new Error('UNKNOWN_MODEL') as Error & { status?: number }
+    err.status = 400
+    throw err
+  }
+  runtimeLlmModelOverride = found.id
+  return found
 }
 
 /** Vision needs an explicit VISION_MODEL (deepseek-chat is text-only; openai defaults to gpt-6-luna). */

@@ -1,4 +1,4 @@
-export type AgendaTarget = 'capture' | 'chat' | 'tasks' | 'account' | 'opportunity' | 'brief' | 'detail'
+export type AgendaTarget = 'capture' | 'chat' | 'account' | 'opportunity' | 'brief' | 'detail'
 
 export type CalEventType = 'meeting' | 'visit' | 'call' | 'other' | 'email'
 

@@ -155,9 +155,9 @@ function npsTone(nps?: string): MessageUiMetricTone {
 const STAGE_LABEL: Record<string, string> = {
   Identify: '识别阶段',
   Qualify: '资格确认',
-  Propose: '方案报价',
-  Negotiate: '谈判',
-  Closed: '成交',
+  Propose: '方案报价阶段',
+  Negotiate: '谈判阶段',
+  Closed: '成交阶段',
 }
 
 function stageLabel(stage: string) {
@@ -183,6 +183,13 @@ function formatDate(iso?: string) {
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function formatDateZh(iso?: string) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`
 }
 
 function latestDataAt(account: AccountRecord, opps: AccountProfileData['opportunities']) {
@@ -227,20 +234,44 @@ function buildAccountPulseUi(
   const lastVisit = formatDate(account.lastVisitAt)
   const dataAt = formatDate(latestDataAt(account, opps))
   const visitStale = isStaleVisitWindow(account.lastVisitAt)
-  const primary: MessageUiMetric[] = [
-    {
-      label: '信用',
-      value: account.creditLevel || '—',
-      tone: creditTone(account.creditLevel || ''),
-      priority: 'primary',
-    },
-    {
-      label: pipeline ? '开放商机金额' : '开放商机',
-      value: pipeline ? formatMoney(pipeline.total, pipeline.currency) : '0',
-      tone: pipeline && pipeline.total > 0 ? 'accent' : 'neutral',
-      priority: 'primary',
-    },
-  ]
+  const leadOpp = opps[0]
+  const leadAmount =
+    leadOpp && Number.isFinite(leadOpp.amount) && leadOpp.amount > 0
+      ? formatMoney(leadOpp.amount, leadOpp.currencyCode || 'USD')
+      : pipeline
+        ? formatMoney(pipeline.total, pipeline.currency)
+        : ''
+  const leadClose = leadOpp?.closeDate ? formatDateZh(leadOpp.closeDate) : ''
+
+  const primary: MessageUiMetric[] = leadAmount
+    ? [
+        {
+          label: '预估金额',
+          value: leadAmount,
+          tone: 'accent',
+          priority: 'primary',
+        },
+        {
+          label: '预计签约',
+          value: leadClose || '待确认',
+          tone: leadClose ? 'neutral' : 'warn',
+          priority: 'primary',
+        },
+      ]
+    : [
+        {
+          label: '信用',
+          value: account.creditLevel || '—',
+          tone: creditTone(account.creditLevel || ''),
+          priority: 'primary',
+        },
+        {
+          label: '开放商机',
+          value: String(opps.length),
+          tone: opps.length > 0 ? 'accent' : 'neutral',
+          priority: 'primary',
+        },
+      ]
 
   const secondary: MessageUiMetric[] = [
     {
@@ -265,6 +296,16 @@ function buildAccountPulseUi(
       tone: account.hasMsa ? 'good' : 'warn',
       priority: 'secondary',
     },
+    ...(leadAmount
+      ? [
+          {
+            label: '信用',
+            value: account.creditLevel || '—',
+            tone: creditTone(account.creditLevel || ''),
+            priority: 'secondary' as const,
+          },
+        ]
+      : []),
   ]
 
   const items: MessageUiItem[] = [
@@ -293,10 +334,15 @@ function buildAccountPulseUi(
       : []),
   ]
 
+  const updateClock = (() => {
+    if (!dataAt) return ''
+    const d = new Date(latestDataAt(account, opps))
+    if (Number.isNaN(d.getTime())) return dataAt
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  })()
   const footnoteParts = [
-    dataAt ? `数据更新于 ${dataAt}` : null,
-    visitStale && lastVisit ? `最近拜访 ${lastVisit}（已超过 30 天，数据可能过期）` : null,
-    '请以 Dataverse / CRM 实时数据为准',
+    updateClock ? `更新于 ${updateClock}` : dataAt ? `更新于 ${dataAt}` : null,
+    visitStale && lastVisit ? `最近拜访偏旧` : null,
   ].filter(Boolean)
 
   const followUps = [
@@ -312,12 +358,15 @@ function buildAccountPulseUi(
     items: items.length ? items : undefined,
     actions: [
       {
-        id: 'open_account',
-        label: '查看客户画像',
+        id: 'create_followup_task',
+        label: '创建今日跟进任务',
       },
     ],
     accountKey: account.externalKey || account.id,
-    originLabel: 'CRM 数据',
+    originLabel:
+      (account.visitCount30d ?? 0) > 0
+        ? `参考 ${account.visitCount30d} 条跟进记录`
+        : '参考 CRM 跟进记录',
     footnote: footnoteParts.join(' · '),
     hint: normalizeSuggestion(suggestion),
     followUps,

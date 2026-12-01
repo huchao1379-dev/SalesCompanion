@@ -179,14 +179,20 @@ export const opportunitySupervisorAgent: DomainAgent = {
         }
       : undefined
 
-    if (updatedActivity) await tools.upsertActivityDraft(updatedActivity)
-    if (updatedOpportunity) await tools.upsertOpportunityDraft(updatedOpportunity)
+    // Workflow step-2 proposal generation must not silently write opportunity rows.
+    const dryRun = ctx.memory.workflowDryRun === '1'
+    if (!dryRun) {
+      if (updatedActivity) await tools.upsertActivityDraft(updatedActivity)
+      if (updatedOpportunity) await tools.upsertOpportunityDraft(updatedOpportunity)
+    }
 
     return {
-      drafts: [
-        ...(updatedActivity ? [updatedActivity] : []),
-        ...(updatedOpportunity ? [updatedOpportunity] : []),
-      ],
+      drafts: dryRun
+        ? []
+        : [
+            ...(updatedActivity ? [updatedActivity] : []),
+            ...(updatedOpportunity ? [updatedOpportunity] : []),
+          ],
       statePatch: {
         activity: updatedActivity,
         opportunity: updatedOpportunity,

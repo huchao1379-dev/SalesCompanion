@@ -6,12 +6,14 @@ import type {
   ReviewFinding,
 } from '../agents/types'
 import { ContactCard } from './ContactCard'
-import { IconSpark } from './DashIcons'
+import { IconCalendar, IconChevronRight, IconPaperclip, IconSpark } from './DashIcons'
 
 type Props = {
   ui: MessageUiBlock
   onOpenAccount?: (accountKey: string) => void
   onOpenOpportunity?: () => void
+  /** Same flow as AI 洞察「添加到任务」. */
+  onCreateFollowupTask?: (ui: MessageUiBlock) => void
   /** Clarify / follow-up chips can send text back to the composer. */
   onSendExample?: (text: string) => void
   /** Open editable email draft modal (Power Automate send). */
@@ -171,6 +173,7 @@ export function MessageUiCard({
   ui,
   onOpenAccount,
   onOpenOpportunity,
+  onCreateFollowupTask,
   onSendExample,
   onOpenEmailDraft,
   emailSent = false,
@@ -292,6 +295,153 @@ export function MessageUiCard({
         {ui.title ? <p className="msg-ui__title">{ui.title}</p> : null}
         <FindingsList findings={ui.findings || []} />
         <FollowUpChips chips={followUps} onSendExample={onSendExample} />
+      </div>
+    )
+  }
+
+  if (ui.type === 'account_pulse') {
+    const leadOpp = opportunities[0]
+    const leadContact = contacts[0]
+    const subtitleParts = [
+      leadOpp?.title,
+      leadContact
+        ? [leadContact.title, leadContact.subtitle].filter(Boolean).join(' / ')
+        : null,
+    ].filter(Boolean)
+    const stageBadge = leadOpp?.badge
+    const keyPoints: Array<{ text: string; tone: 'good' | 'warn' }> = []
+    if (ui.hint) {
+      keyPoints.push({
+        text: ui.hint.replace(/^AI\s*建议[，,:：]?\s*/, ''),
+        tone: 'good',
+      })
+    }
+    for (const metric of secondary.slice(0, 2)) {
+      const blob = `${metric.label}${metric.value}`
+      if (!/拜访|过期|未签|待|沟通|框架/.test(blob) && metric.tone !== 'warn') continue
+      let text = metric.value.includes(metric.label) ? metric.value : ''
+      if (!text) {
+        if (/拜访/.test(metric.label)) {
+          text = `近 30 天已拜访 ${metric.value} 次`
+          if (/截至/.test(metric.label)) {
+            const until = metric.label.match(/截至\s*([0-9-]+)/)?.[1]
+            if (until) text += `（截至 ${until}）`
+          }
+        } else if (/框架/.test(metric.label)) {
+          text = `框架协议${metric.value}`
+        } else {
+          text = `${metric.label}：${metric.value}`
+        }
+      }
+      keyPoints.push({
+        text,
+        tone: metric.tone === 'good' ? 'good' : 'warn',
+      })
+    }
+    if (!keyPoints.length && ui.footnote) {
+      keyPoints.push({ text: ui.footnote, tone: 'warn' })
+    }
+    const primaryAction = ui.actions?.[0]
+    const runPrimaryAction = () => {
+      if (!primaryAction) return
+      if (
+        (primaryAction.id === 'create_followup_task' || primaryAction.id === 'open_tasks') &&
+        onCreateFollowupTask
+      ) {
+        onCreateFollowupTask(ui)
+        return
+      }
+      if (primaryAction.id === 'open_account' && ui.accountKey && onOpenAccount) {
+        onOpenAccount(ui.accountKey)
+        return
+      }
+      if (primaryAction.id === 'open_opportunity' && onOpenOpportunity) {
+        onOpenOpportunity()
+      }
+    }
+
+    return (
+      <div className="msg-ui msg-ui--account_pulse msg-ui--pulse-wrap">
+        <div className="msg-ui--pulse-card">
+          <div className="msg-ui__pulse-head">
+            <div className="msg-ui__pulse-titles">
+              {ui.title ? <p className="msg-ui__pulse-name">{ui.title}</p> : null}
+              {subtitleParts.length ? (
+                <p className="msg-ui__pulse-sub">{subtitleParts.join(' · ')}</p>
+              ) : null}
+            </div>
+            {stageBadge ? <span className="msg-ui__pulse-badge">{stageBadge}</span> : null}
+          </div>
+
+          {primary.length > 0 ? (
+            <div className="msg-ui__pulse-metrics" role="group" aria-label="关键指标">
+              {primary.slice(0, 2).map((metric, index) => (
+                <div
+                  key={`${metric.label}-${metric.value}`}
+                  className={`msg-ui__pulse-metric${index > 0 ? ' has-divider' : ''}`}
+                >
+                  <span className="msg-ui__pulse-metric-label">{metric.label}</span>
+                  <span className="msg-ui__pulse-metric-value">{metric.value}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {keyPoints.length > 0 ? (
+            <div className="msg-ui__pulse-points">
+              <p className="msg-ui__pulse-points-label">跟进关键点</p>
+              <ul>
+                {keyPoints.slice(0, 3).map((point) => (
+                  <li key={point.text} className={`msg-ui__pulse-point is-${point.tone}`}>
+                    <span className="msg-ui__pulse-dot" aria-hidden />
+                    <span>{point.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {opportunities.length > 1 ? (
+            <div className="msg-ui__section">
+              <p className="msg-ui__section-label">更多商机</p>
+              <ul className="msg-ui__items">
+                {opportunities.slice(1).map((item) => (
+                  <li key={`${item.title}-${item.badge || ''}`} className="msg-ui__item">
+                    <div className="msg-ui__item-main">
+                      <span className="msg-ui__item-title">{item.title}</span>
+                      {item.subtitle ? <span className="msg-ui__item-sub">{item.subtitle}</span> : null}
+                    </div>
+                    {item.badge ? <span className="msg-ui__item-badge">{item.badge}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {primaryAction ? (
+            <button type="button" className="msg-ui__pulse-cta" onClick={runPrimaryAction}>
+              <IconCalendar className="msg-ui__pulse-cta-icon" />
+              <span>{primaryAction.label}</span>
+              <IconChevronRight className="msg-ui__pulse-cta-arrow" />
+            </button>
+          ) : null}
+        </div>
+
+        {ui.originLabel || ui.footnote ? (
+          <button
+            type="button"
+            className="msg-ui__pulse-foot"
+            onClick={() => {
+              if (ui.accountKey && onOpenAccount) onOpenAccount(ui.accountKey)
+            }}
+          >
+            <IconPaperclip className="msg-ui__pulse-foot-icon" />
+            <span>
+              {[ui.originLabel, ui.footnote].filter(Boolean).join(' · ')}
+            </span>
+            <IconChevronRight className="msg-ui__pulse-foot-arrow" />
+          </button>
+        ) : null}
       </div>
     )
   }

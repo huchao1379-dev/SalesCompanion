@@ -207,6 +207,84 @@ export type OrchestratorRequest = {
   attachments?: OrchestratorAttachment[]
 }
 
+export type WorkflowStepKind = 'log_visit' | 'update_opportunity' | 'schedule_followup'
+
+export type WorkflowStepStatus =
+  | 'locked'
+  | 'ready'
+  | 'saving'
+  | 'completed'
+  | 'failed'
+  | 'skipped'
+  | 'needs_review'
+
+export type WorkflowRunStatus =
+  | 'in_progress'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'canceled'
+
+export type WorkflowStep = {
+  id: string
+  kind: WorkflowStepKind
+  title: string
+  status: WorkflowStepStatus
+  requiresApproval: true
+  dependsOn?: string
+  payload: unknown
+  resultRef?: {
+    entity: 'activity' | 'opportunity'
+    id: string
+  }
+  error?: string
+}
+
+export type WorkflowRun = {
+  id: string
+  type: 'visit_followup'
+  conversationId: string
+  status: WorkflowRunStatus
+  currentStep: 1 | 2 | 3
+  version: number
+  createdAt: string
+  updatedAt: string
+  steps: WorkflowStep[]
+  /** Idempotent confirm results keyed by `${workflowId}:${stepId}:v${version}`. */
+  confirmLedger?: Record<string, { entity: 'activity' | 'opportunity'; id: string }>
+}
+
+export type OpportunityPatchProposal = {
+  action: 'update_existing' | 'create_new' | 'skip'
+  opportunityId?: string
+  opportunityName?: string
+  before?: {
+    stage?: string
+    quantity?: number
+    estimatedValue?: number
+    closeDate?: string
+  }
+  after?: {
+    stage?: string
+    quantity?: number
+    estimatedValue?: number
+    closeDate?: string
+    nextAction?: string
+  }
+  findings: ReviewFinding[]
+  skipReason?: string
+  /** Draft used when action=create_new. */
+  createDraft?: OpportunityDraft
+}
+
+export type FollowUpActivityPayload = ActivityDraft & {
+  activityRole: 'follow_up'
+  parentActivityId?: string
+  linkedOpportunityId?: string
+  /** Date-only hint when user said "下周三" without a clock time. */
+  dateOnly?: boolean
+}
+
 export type OrchestratorResponse = {
   messages: AgentMessage[]
   drafts: DraftPayload[]
@@ -216,6 +294,7 @@ export type OrchestratorResponse = {
   mode?: 'deepseek' | 'openai' | 'heuristic' | 'mixed' | 'copilotstudio'
   degraded_reason?: string
   steps?: AgentStep[]
+  workflow?: WorkflowRun
 }
 
 export type AccountRecord = {

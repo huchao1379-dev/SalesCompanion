@@ -27,7 +27,13 @@ import type {
   OrchestratorResponse,
   ReviewFinding,
   SourceRef,
+  WorkflowRun,
 } from './types.js'
+import {
+  parseConversationContext,
+  writeActiveWorkflow,
+} from './workflow/conversationContext.js'
+import { createVisitFollowupWorkflow } from './workflow/visitWorkflow.js'
 
 const AGENT_IDS: Record<string, string> = {
   Orchestrator: 'Orchestrator',
@@ -287,17 +293,11 @@ function enrichAccountFollowUps(messages: AgentMessage[], ctx: AgentContext): Ag
   })
 }
 
-function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
-  const { account, opportunity, activity, extracted } = ctx.state
-  if (!activity && !opportunity) return []
+function synthesizeVisitComposite(ctx: AgentContext, workflow?: WorkflowRun): AgentMessage[] {
+  const { account, activity, extracted } = ctx.state
+  if (!activity) return []
 
-  const chain = [
-    'EntityExtract',
-    'ActivityCreate',
-    'OpportunityCreate',
-    'ActivitySupervisor',
-    'OpportunitySupervisor',
-  ]
+  const chain = ['EntityExtract', 'ActivityCreate', 'ActivitySupervisor']
   const product = [extracted?.productLine, extracted?.productModel].filter(Boolean).join(' ')
   const qty = extracted?.quantity ? `${extracted.quantity} 台` : ''
   const contact = extracted?.contactName || activity?.contactName
@@ -306,8 +306,8 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
   const warnings = findings.filter((finding) => finding.severity === 'warn')
 
   const head = account
-    ? `已根据你的口述生成草稿：${account.name}`
-    : '已根据口述生成草稿，但客户未命中种子库'
+    ? `已识别拜访处理流程：${account.name}`
+    : '已识别拜访处理流程，但客户未命中种子库'
   const detailParts = [
     contact ? `对接 ${contact}` : null,
     product ? `意向 ${product}${qty ? ` × ${qty}` : ''}` : null,
@@ -315,22 +315,20 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
   const accountMeta = account
     ? `信用 ${account.creditLevel} / 近 30 天 ${account.visitCount30d} 次拜访`
     : null
-  const oppLine = opportunity?.reuseExisting
-    ? `商机建议追加既有 ${opportunity.existingOpportunityRef}`
-    : opportunity
-      ? '并已生成新商机草稿'
-      : '已生成活动草稿'
+  const flowLine = workflow
+    ? '将按 3 步依次处理：记录拜访 → 更新商机 → 安排下次拜访。商机与预约仅在你确认后写入。'
+    : '已生成拜访草稿。'
   const reviewLine = blocked
     ? '督导发现阻断项，请先补全客户信息。'
     : warnings.length
       ? `督导提醒：${warnings[0].message}`
-      : '督导未发现阻断问题。'
-  const tail = account ? '请确认或编辑后提交。' : '请先编辑客户名称再确认。'
+      : '活动督导未发现阻断问题。'
+  const tail = account ? '请从第一步开始确认。' : '请先编辑客户名称再确认。'
 
   const content = [
     [head, ...detailParts].filter(Boolean).join('，'),
     accountMeta,
-    `${oppLine}。${reviewLine}${tail}`,
+    `${flowLine}${reviewLine}${tail}`,
   ]
     .filter(Boolean)
     .join('。')
@@ -338,19 +336,15 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
 
   const metrics: MessageUiMetric[] = [
     {
-      label: '活动草稿',
-      value: activity ? (activity.followUpAt ? `跟进 ${activity.followUpAt}` : '待补跟进') : '未生成',
-      tone: activity ? 'accent' : 'warn',
+      label: '流程',
+      value: '3 步拜访跟进',
+      tone: 'accent',
       priority: 'primary',
     },
     {
-      label: '商机',
-      value: opportunity
-        ? opportunity.reuseExisting
-          ? '关联既有'
-          : '新建草稿'
-        : '未生成',
-      tone: opportunity?.reuseExisting ? 'good' : opportunity ? 'accent' : 'neutral',
+      label: '当前步骤',
+      value: '确认并记录拜访',
+      tone: blocked ? 'warn' : 'good',
       priority: 'primary',
     },
   ]
@@ -360,7 +354,6 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
     { label: '联系人', value: contact || activity?.contactName || '待确认', tone: contact ? 'neutral' as const : 'warn' as const },
     { label: '产品', value: product || '待确认', tone: product ? 'neutral' as const : 'warn' as const },
     { label: '数量', value: qty || '待确认', tone: qty ? 'neutral' as const : 'warn' as const },
-    { label: '下次跟进', value: activity?.followUpAt || '待确认', tone: activity?.followUpAt ? 'good' as const : 'warn' as const },
   ]
 
   return [
@@ -370,14 +363,14 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
       agent_id: 'Orchestrator',
       agent_name: '销售 Copilot',
       content,
-      sources: dedupeSources([...(activity?.sources ?? []), ...(opportunity?.sources ?? [])]),
-      confidence: Math.min(activity?.confidence ?? 1, opportunity?.confidence ?? 1),
+      sources: dedupeSources([...(activity?.sources ?? [])]),
+      confidence: activity?.confidence ?? 0.8,
       confidence_kind: 'composite',
       agent_chain: chain,
       createdAt: new Date().toISOString(),
       ui: {
         type: 'capture_result',
-        title: account?.name || '本次拜访草稿',
+        title: account?.name || '拜访跟进流程',
         metrics,
         facts,
         findings,
@@ -387,8 +380,8 @@ function synthesizeVisitComposite(ctx: AgentContext): AgentMessage[] {
           '根据今天的跟进帮我写一段工作小结',
         ],
         footnote: blocked
-          ? '督导存在阻断项：请先编辑草稿补全必填信息，再确认同步。'
-          : '草稿尚未写入业务系统；确认后才会进入同步流程。',
+          ? '督导存在阻断项：请先编辑第一步补全必填信息，再确认保存。'
+          : '每一步需你单独确认后才会写入；未确认前不会修改商机或创建未来拜访。',
         tone: blocked ? 'warn' : 'info',
       },
     },
@@ -491,7 +484,7 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     try {
       const conversation = await repository.getConversation(sessionKey)
       if (conversation) {
-        serverMemory = JSON.parse(conversation.contextJson) as Record<string, string>
+        serverMemory = parseConversationContext(conversation.contextJson)
         previousMessages = JSON.parse(conversation.messagesJson) as unknown[]
         history = previousMessages
           .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
@@ -567,6 +560,7 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
 
   let messages: AgentMessage[] = []
   let drafts: DraftPayload[] = []
+  let workflow: WorkflowRun | undefined
   let pipelineError: unknown
 
   // Prefer running domain agents. Clarify only for true clarify intents,
@@ -639,7 +633,17 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
             : await runSequential(pipeline.agents, ctx, steps)
         drafts = bag.drafts
         if (intent === 'capture_visit') {
-          const composite = synthesizeVisitComposite(ctx)
+          if (ctx.state.activity && sessionKey) {
+            workflow = createVisitFollowupWorkflow({
+              conversationId: sessionKey,
+              activity: ctx.state.activity,
+              extracted: ctx.state.extracted,
+            })
+            // Initial turn only returns step-1 activity draft; opportunity waits for confirm.
+            drafts = bag.drafts.filter((draft) => draft.kind === 'activity')
+            Object.assign(ctx.memory, writeActiveWorkflow(ctx.memory, workflow))
+          }
+          const composite = synthesizeVisitComposite(ctx, workflow)
           messages = composite.length ? composite : bag.messages
         } else if (intent === 'query_account') {
           const composed = await composeQueryAccountMessages(bag.messages, ctx)
@@ -802,5 +806,6 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     mode,
     degraded_reason: degradedReason,
     steps,
+    workflow,
   }
 }

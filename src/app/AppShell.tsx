@@ -10,7 +10,6 @@ import { CopilotChat } from '../screens/CopilotChat/CopilotChat'
 import { HomeDashboard } from '../screens/HomeDashboard/HomeDashboard'
 import { OpportunityDetailScreen } from '../screens/OpportunityDetail/OpportunityDetail'
 import { OpportunityDraftScreen } from '../screens/OpportunityDraft/OpportunityDraft'
-import { TasksHub } from '../screens/TasksHub/TasksHub'
 import { cancelSpeech, ensureVoices, unlockSpeech } from '../speech/tts'
 import { useBrowserBottomInset } from './useBrowserBottomInset'
 
@@ -20,7 +19,6 @@ export type ScreenId =
   | 'chat'
   | 'opportunity'
   | 'opportunity-detail'
-  | 'tasks'
   | 'account'
   | 'activity'
 
@@ -62,17 +60,6 @@ export function AppShell() {
   function openOpportunityDetail(id: string) {
     setOpportunityId(id)
     goScreen('opportunity-detail')
-  }
-
-  function openDraft(draft: DraftPayload) {
-    setSeedDrafts([draft])
-    if (draft.kind === 'opportunity') {
-      goScreen('opportunity')
-      return
-    }
-    setCaptureStartConfirm(true)
-    setCaptureSession((n) => n + 1)
-    goScreen('capture')
   }
 
   function openActivity(item: AgendaItem) {
@@ -129,14 +116,6 @@ export function AppShell() {
         <HomeDashboard
           dimmed={insightsOpen}
           onOpenBrief={openBrief}
-          onOpenCapture={() => openCapture()}
-          onOpenChat={() => openChat()}
-          onOpenTasks={() => goScreen('tasks')}
-          onOpenOpportunity={() => goScreen('opportunity')}
-          onOpenAccount={() => {
-            setAccountKey('SAP-ACC-RENJI')
-            goScreen('account')
-          }}
           onOpenActivity={openActivity}
         />
       ) : (
@@ -152,13 +131,6 @@ export function AppShell() {
               : ''
           }`}
         >
-          {screen === 'tasks' ? (
-            <TasksHub
-              onOpenCapture={() => openCapture()}
-              onOpenOpportunity={() => goScreen('opportunity')}
-              onOpenDraft={openDraft}
-            />
-          ) : null}
           {screen === 'capture' ? (
             <ActivityCapture
               key={`capture-${captureSession}`}
@@ -188,7 +160,6 @@ export function AppShell() {
                 goScreen('account')
               }}
               onOpenOpportunity={() => goScreen('opportunity')}
-              onOpenTasks={() => goScreen('tasks')}
             />
           ) : null}
           {screen === 'opportunity' ? (

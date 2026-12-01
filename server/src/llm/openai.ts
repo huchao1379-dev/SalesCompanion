@@ -4,7 +4,7 @@
  * only works with reasoning_effort=none; Responses supports both.
  */
 import { z } from 'zod'
-import { config, hasOpenAI } from '../config.js'
+import { activeLlmModelName, config, hasOpenAI } from '../config.js'
 import { wrapLlmFetchError } from './errors.js'
 import { parseJsonLenient } from './jsonRepair.js'
 import type { ChatMessage, ChatTool } from './types.js'
@@ -100,7 +100,7 @@ async function postResponses(body: Record<string, unknown>): Promise<ResponsesAp
 function baseBody(extra: Record<string, unknown>): Record<string, unknown> {
   const effort = config.openaiReasoningEffort
   const body: Record<string, unknown> = {
-    model: config.openaiModel,
+    model: activeLlmModelName(),
     reasoning: { effort },
     ...extra,
   }

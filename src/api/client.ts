@@ -1,7 +1,12 @@
-import type { DraftPayload } from '../agents/types'
+import type { DraftPayload, WorkflowRun } from '../agents/types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') || '/api'
 const CAPABILITY_CACHE_MS = 60_000
+
+export type LlmModelOption = {
+  id: string
+  label: string
+}
 
 type ApiHealth = {
   ok: boolean
@@ -9,6 +14,8 @@ type ApiHealth = {
   openai?: boolean
   llm?: boolean
   llmModel?: string
+  llmModelLabel?: string
+  llmModels?: LlmModelOption[]
   vision?: boolean
   visionModel?: string
   aiProvider?: 'deepseek' | 'openai' | 'copilotstudio'
@@ -27,6 +34,13 @@ type ApiHealth = {
     speechIFlytek?: boolean
     speechTtsIFlytek?: boolean
   }
+}
+
+type LlmModelSwitchResult = {
+  ok: boolean
+  llmModel: string
+  llmModelLabel: string
+  llmModels: LlmModelOption[]
 }
 
 export type IFlytekTtsResult = {
@@ -262,6 +276,11 @@ type InsightApiResponse = {
 
 export const api = {
   health: () => request<ApiHealth>('/health'),
+  setLlmModel: (model: string) =>
+    request<LlmModelSwitchResult>('/llm/model', {
+      method: 'PUT',
+      body: JSON.stringify({ model }),
+    }),
   /** Short-lived 讯飞听写票据（参数 + 传输方式）。 */
   speechIatTicket: async () => {
     try {
@@ -367,6 +386,46 @@ export const api = {
     }),
   discardDraft: (key: string) =>
     request(`/drafts/${encodeURIComponent(key)}/discard`, { method: 'POST', body: '{}' }),
+  getWorkflow: (workflowId: string, conversationId: string) =>
+    request<{ workflow: WorkflowRun }>(
+      `/workflows/${encodeURIComponent(workflowId)}?conversationId=${encodeURIComponent(conversationId)}`,
+    ),
+  patchWorkflowStep: (
+    workflowId: string,
+    stepId: string,
+    body: { conversationId: string; expectedVersion: number; payload: unknown },
+  ) =>
+    request<{ workflow: WorkflowRun }>(
+      `/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  confirmWorkflowStep: (
+    workflowId: string,
+    stepId: string,
+    body: { conversationId: string; expectedVersion: number; payload?: unknown },
+  ) =>
+    request<{ workflow: WorkflowRun }>(
+      `/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/confirm`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  retryWorkflowStep: (
+    workflowId: string,
+    stepId: string,
+    body: { conversationId: string; expectedVersion: number },
+  ) =>
+    request<{ workflow: WorkflowRun }>(
+      `/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/retry`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  skipWorkflowStep: (
+    workflowId: string,
+    stepId: string,
+    body: { conversationId: string; expectedVersion: number; reason?: string },
+  ) =>
+    request<{ workflow: WorkflowRun }>(
+      `/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/skip`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   metrics: () =>
     request<{
       invocationCount: number

@@ -204,6 +204,21 @@ export function clearAccountContext(state: ConversationState): ConversationState
   return saveConversation({ ...state, context })
 }
 
+/** Bind chat follow-ups to a chosen account (clears opportunity-scoped memory). */
+export function setAccountContext(
+  state: ConversationState,
+  account: { accountRef: string; accountName: string; accountId?: string },
+): ConversationState {
+  const context = { ...state.context }
+  context.accountRef = account.accountRef
+  context.accountName = account.accountName
+  context.accountId = account.accountId || account.accountRef
+  delete context.opportunityId
+  delete context.lastActivityKey
+  delete context.lastOpportunityKey
+  return saveConversation({ ...state, context })
+}
+
 export function appendMessages(
   state: ConversationState,
   messages: AgentMessage[],

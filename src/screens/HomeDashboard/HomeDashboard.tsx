@@ -39,11 +39,6 @@ const MOCK_MESSAGE_COUNT = 3
 type Props = {
   dimmed?: boolean
   onOpenBrief: () => void
-  onOpenCapture: () => void
-  onOpenChat: () => void
-  onOpenTasks: () => void
-  onOpenOpportunity?: () => void
-  onOpenAccount?: () => void
   onOpenActivity: (item: AgendaItem) => void
 }
 

@@ -1,40 +1,31 @@
 import './CopilotChat.css'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ApiRequestError } from '../../api/client'
+import { ApiRequestError, api, type LlmModelOption } from '../../api/client'
 import type {
+  AccountProfile,
   AgentMessage,
   DraftPayload,
   EmailDraftFields,
-  MessageFailureKind,
+  MessageUiBlock,
   OrchestratorAttachment,
+  WorkflowRun,
+  WorkflowStep,
 } from '../../agents/types'
+import { listAccountsFromApi } from '../../data/accounts'
 import { copilotOrchestrate } from '../../agents/copilotStudioClient'
 import { getOrchestratorMode, orchestrate } from '../../agents/orchestratorClient'
-import { DraftCard } from '../../components/DraftCard'
+import { AddInsightTaskSheet } from '../../components/AddInsightTaskSheet'
 import { EmailComposeModal } from '../../components/EmailComposeModal'
-import {
-  IconBack,
-  IconChevronDown,
-  IconKeyboard,
-  IconMic,
-  IconPaperclip,
-  IconPlus,
-  IconSendUp,
-  IconSpark,
-  IconStop,
-  IconTrash,
-} from '../../components/DashIcons'
-import { IconButton } from '../../components/IconButton'
-import { MessageUiCard } from '../../components/MessageUiCard'
-import { SourceChips } from '../../components/SourceChips'
+import type { InsightAction } from '../../data/activityInsight'
 import {
   appendMessages,
-  clearAccountContext,
   createConversation,
   deleteConversation,
   listConversations,
   loadConversation,
   replaceMessage,
+  saveConversation,
+  setAccountContext,
   switchConversation,
   updateMessage,
   type ConversationState,
@@ -43,12 +34,16 @@ import {
 import {
   confirmAndSyncDetailed,
   discardDraft,
-  listDrafts,
   refreshDraftsFromApi,
   upsertDraft,
 } from '../../data/dataverse'
 import { sendEmailViaPowerAutomate } from '../../data/sendEmailFlow'
 import { canConfirmDraft } from '../../data/syncStatus'
+import {
+  readActiveWorkflow,
+  readActiveWorkflowMessageId,
+  writeActiveWorkflow,
+} from '../../data/workflowContext'
 import { useSpeechRecognition } from '../../speech/useSpeechRecognition'
 import {
   armSpeechGate,
@@ -57,15 +52,34 @@ import {
   speakText,
   unlockSpeech,
 } from '../../speech/tts'
-
-type PendingAttachment = {
-  id: string
-  file: File
-  name: string
-  sizeLabel: string
-  kind: 'image' | 'file'
-  previewUrl?: string
-}
+import { ChatContextBar } from './ChatContextBar'
+import { ChatDock } from './ChatDock'
+import { ChatEmpty } from './ChatEmpty'
+import { ChatHeader } from './ChatHeader'
+import { ChatMessageList } from './ChatMessageList'
+import { ChatNotice } from './ChatNotice'
+import { formatDueDateLabel } from '../../data/insightTasks'
+import {
+  ATTACH_MAX_BYTES,
+  ATTACH_MAX_COUNT,
+  BOT_NAME,
+  CONTEXT_CHIPS,
+  MODEL_FALLBACK_LABEL,
+  NEAR_BOTTOM_PX,
+  PROGRESS_PHASES,
+  classifyFailure,
+  followupActionFromPulse,
+  formatBytes,
+  isWorkflowOwnedDraft,
+  normalizeAssistantMessages,
+  progressPhasesFor,
+  resolveWorkflowAnchorMessageId,
+  stripSpeakable,
+  toOrchestratorAttachments,
+  uid,
+  workflowErrorMessage,
+  type PendingAttachment,
+} from './chatHelpers'
 
 type GenerationHandle = {
   id: number
@@ -75,95 +89,11 @@ type GenerationHandle = {
   assistantId: string
 }
 
-const ATTACH_ACCEPT =
-  'image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.md'
-const ATTACH_MAX_COUNT = 5
-const ATTACH_MAX_BYTES = 10 * 1024 * 1024
-/** Fallback display only when envelope lacks agent_name — never mask a real agent. */
-const BOT_NAME = '销售 Copilot'
-const NEAR_BOTTOM_PX = 96
-const TIME_GROUP_MS = 2 * 60 * 1000
-
-/** Honest pending labels — replaced by server `steps` when the turn completes. */
-const PROGRESS_PHASES = [
-  { afterMs: 0, label: '正在理解你的问题' },
-  { afterMs: 1600, label: '正在编排相关 Agent' },
-  { afterMs: 4200, label: '正在汇总答复' },
-] as const
-
-function progressPhasesFor(utterance: string, hasAttachments: boolean) {
-  if (hasAttachments) {
-    return [
-      { afterMs: 0, label: '正在理解附件与问题' },
-      { afterMs: 1800, label: '正在编排相关 Agent' },
-      { afterMs: 4500, label: '正在汇总答复' },
-    ]
-  }
-  const t = utterance.trim()
-  if (/写.*(邮件|信|话术|开场)|会议准备|卖点|异议|翻译|搜索|搜一下|查一下网上|https?:\/\//i.test(t)) {
-    return [
-      { afterMs: 0, label: '正在理解助手请求' },
-      { afterMs: 1500, label: '正在检索或起草内容' },
-      { afterMs: 4000, label: '正在汇总助手答复' },
-    ]
-  }
-  if (/拜访|录入|记一下|建草稿|刚见|刚拜访/.test(t)) {
-    return [
-      { afterMs: 0, label: '正在抽取拜访要素' },
-      { afterMs: 1600, label: '正在生成活动与商机草稿' },
-      { afterMs: 4200, label: '正在督导核对' },
-    ]
-  }
-  if (/订单|物流|发货|清关|运单|ETA/i.test(t)) {
-    return [
-      { afterMs: 0, label: '正在识别订单问题' },
-      { afterMs: 1500, label: '正在查询订单与物流' },
-      { afterMs: 3800, label: '正在整理物流答复' },
-    ]
-  }
-  if (/日报|周报|工作总结|工作小结|今日小结/.test(t)) {
-    return [
-      { afterMs: 0, label: '正在汇总今日跟进' },
-      { afterMs: 1600, label: '正在整理工作小结' },
-      { afterMs: 3800, label: '正在生成总结文案' },
-    ]
-  }
-  if (/怎么样|画像|信用|商机|近访|客户|医院/.test(t)) {
-    return [
-      { afterMs: 0, label: '正在识别客户' },
-      { afterMs: 1400, label: '正在并行查询画像与商机' },
-      { afterMs: 3800, label: '正在合成客户速览' },
-    ]
-  }
-  return [...PROGRESS_PHASES]
-}
-
-const HELP_ITEMS = [
-  '一句话录入拜访，生成活动与商机草稿',
-  '查询客户画像、信用与开放商机（带来源）',
-  '查询订单物流，或把今日跟进写成日报素材',
-  '写话术/跟进邮件、会议准备；可检索公开网页资料（需配置联网）',
-]
-
-const QUICK_CHIPS = [
-  {
-    label: '仁济拜访录入',
-    prompt:
-      '刚拜访完上海仁济医院张主任，他对监护仪 N17 感兴趣，要 12 台，下周三再约一次定标书细节。',
-  },
-  { label: '仁济客户速览', prompt: '仁济医院最近怎么样？' },
-  { label: '查订单物流', prompt: '查一下仁济医院上个订单的物流' },
-  { label: '写跟进邮件', prompt: '帮我写一封拜访后的跟进邮件，语气专业简洁。' },
-  { label: '那它的商机呢', prompt: '那它的商机呢？' },
-  { label: '写今日小结', prompt: '帮我写今日工作小结' },
-] as const
-
 type Props = {
   initialPrompt?: string
   onBack?: () => void
   onOpenAccount?: (accountKey: string) => void
   onOpenOpportunity?: () => void
-  onOpenTasks?: () => void
 }
 
 /** DeepSeek is the demo default; Copilot Studio remains available behind an explicit flag. */
@@ -171,151 +101,6 @@ const CHAT_PROVIDER =
   import.meta.env.VITE_CHAT_PROVIDER?.trim().toLowerCase() === 'copilotstudio'
     ? 'copilotstudio'
     : 'deepseek'
-
-function formatBytes(n: number) {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const result = String(reader.result || '')
-      const comma = result.indexOf(',')
-      resolve(comma >= 0 ? result.slice(comma + 1) : result)
-    }
-    reader.onerror = () => reject(reader.error || new Error('read failed'))
-    reader.readAsDataURL(file)
-  })
-}
-
-async function toOrchestratorAttachments(
-  list: PendingAttachment[],
-): Promise<OrchestratorAttachment[]> {
-  const out: OrchestratorAttachment[] = []
-  for (const item of list) {
-    try {
-      out.push({
-        name: item.name,
-        mimeType: item.file.type || (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream'),
-        dataBase64: await fileToBase64(item.file),
-      })
-    } catch {
-      /* Skip unreadable files; user still sees the name in the bubble. */
-    }
-  }
-  return out
-}
-
-function uid(prefix: string) {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-}
-
-function isSameDay(a: Date, b: Date) {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
-
-function formatClock(d: Date) {
-  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-}
-
-function formatMessageTime(iso: string, now = new Date()) {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  if (isSameDay(d, now)) return formatClock(d)
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  if (isSameDay(d, yesterday)) return `昨天 ${formatClock(d)}`
-  return `${d.getMonth() + 1}/${d.getDate()} ${formatClock(d)}`
-}
-
-function shouldShowTimestamp(messages: AgentMessage[], index: number) {
-  const current = messages[index]
-  const next = messages[index + 1]
-  if (!current?.createdAt) return false
-  if (!next) return true
-  if (next.role !== current.role) return true
-  const a = new Date(current.createdAt).getTime()
-  const b = new Date(next.createdAt).getTime()
-  if (Number.isNaN(a) || Number.isNaN(b)) return true
-  return Math.abs(b - a) > TIME_GROUP_MS
-}
-
-function normalizeAssistantMessages(messages: AgentMessage[], completedAt: string): AgentMessage[] {
-  return messages.map((m) => ({
-    ...m,
-    deliveryStatus: m.deliveryStatus ?? 'complete',
-    completedAt: m.completedAt ?? completedAt,
-  }))
-}
-
-function isAssistantTurnStart(messages: AgentMessage[], index: number) {
-  if (messages[index]?.role === 'user') return false
-  if (index === 0) return true
-  return messages[index - 1]?.role === 'user'
-}
-
-function isAssistantTurnEnd(messages: AgentMessage[], index: number) {
-  if (messages[index]?.role === 'user') return false
-  const next = messages[index + 1]
-  return !next || next.role === 'user'
-}
-
-function messageAgentName(m: AgentMessage) {
-  return m.agent_name?.trim() || BOT_NAME
-}
-
-function classifyFailure(err: unknown): {
-  kind: MessageFailureKind
-  content: string
-} {
-  if (err instanceof ApiRequestError) {
-    if (err.kind === 'network') {
-      return { kind: 'network', content: '暂时无法连接服务，请检查网络后重试' }
-    }
-    const detail = `${err.detail || ''} ${err.message}`.toLowerCase()
-    if (/query|查询|dataverse|sap|订单|物流/.test(detail)) {
-      return { kind: 'query', content: '查询失败，请稍后重试' }
-    }
-    if (/sync|write|写入|confirm|draft|同步/.test(detail)) {
-      return { kind: 'write', content: '业务写入失败，请稍后重试' }
-    }
-    return { kind: 'generation', content: '回答生成失败，请稍后重试' }
-  }
-  if (err instanceof Error) {
-    const msg = err.message.toLowerCase()
-    if (/failed to fetch|network|load failed|连接/.test(msg)) {
-      return { kind: 'network', content: '暂时无法连接服务，请检查网络后重试' }
-    }
-  }
-  return { kind: 'unknown', content: '回答生成失败，请稍后重试' }
-}
-
-function failureLabel(kind?: MessageFailureKind) {
-  if (kind === 'network') return '网络错误'
-  if (kind === 'query') return '查询失败'
-  if (kind === 'write') return '写入失败'
-  if (kind === 'generation') return '生成失败'
-  return '请求失败'
-}
-
-/** Plain text for mobile TTS — strip markdown noise from assistant replies. */
-function stripSpeakable(text: string) {
-  return text
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]+`/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*_~|]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
 
 export function CopilotChat(props: Props) {
   return <NativeChat {...props} />
@@ -332,6 +117,7 @@ function NativeChat({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const draftsStartRef = useRef<HTMLDivElement | null>(null)
+  const workflowStartRef = useRef<HTMLDivElement | null>(null)
   const stickToBottomRef = useRef(true)
   /** After focusing the composer, force pin-to-bottom through keyboard animation. */
   const forcePinBottomUntilRef = useRef(0)
@@ -343,14 +129,18 @@ function NativeChat({
   const conversationRef = useRef(conversation)
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState(false)
-  const [drafts, setDrafts] = useState<DraftPayload[]>(() =>
-    listDrafts()
-      .filter((draft) => draft.syncStatus !== 'Discarded')
-      .slice(0, 6),
+  const [workflowBusy, setWorkflowBusy] = useState(false)
+  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowRun | null>(() =>
+    readActiveWorkflow(loadConversation().context) || null,
   )
+  const activeWorkflowRef = useRef(activeWorkflow)
+  activeWorkflowRef.current = activeWorkflow
+  // Chat only shows drafts from this session's turns — not the global draft mirror.
+  const [drafts, setDrafts] = useState<DraftPayload[]>([])
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [showNewMsgHint, setShowNewMsgHint] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [moreChipsOpen, setMoreChipsOpen] = useState(false)
   const [conversationList, setConversationList] = useState<ConversationSummary[]>(() =>
     listConversations(),
   )
@@ -364,16 +154,173 @@ function NativeChat({
   const [emailModalOpen, setEmailModalOpen] = useState(false)
   const [emailSending, setEmailSending] = useState(false)
   const [emailSendError, setEmailSendError] = useState<string | null>(null)
+  const [taskAction, setTaskAction] = useState<InsightAction | null>(null)
+  const [taskActivityId, setTaskActivityId] = useState('')
+  const [taskActivityTitle, setTaskActivityTitle] = useState('')
+  const [taskOrgName, setTaskOrgName] = useState('')
+  const [llmModelId, setLlmModelId] = useState('')
+  const [llmModelLabel, setLlmModelLabel] = useState(MODEL_FALLBACK_LABEL)
+  const [llmModels, setLlmModels] = useState<LlmModelOption[]>([])
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [modelSwitching, setModelSwitching] = useState(false)
+  const [accountPickerOpen, setAccountPickerOpen] = useState(false)
+  const [accountOptions, setAccountOptions] = useState<AccountProfile[]>([])
+  const [accountOptionsLoading, setAccountOptionsLoading] = useState(false)
+  const modelPickerRef = useRef<HTMLDivElement | null>(null)
+  const accountPickerRef = useRef<HTMLDivElement | null>(null)
   const voicePreferredRef = useRef(false)
   /** After a voice turn, auto-speak the assistant reply (needs unlockSpeech in the mic gesture). */
   const speakReplyAfterTurnRef = useRef(false)
   const stopSpeakRef = useRef<(() => void) | null>(null)
   const composerModeRef = useRef(composerMode)
   const historyPanelRef = useRef<HTMLDivElement | null>(null)
+  const syncNoticeTimerRef = useRef<number | null>(null)
+  const SYNC_NOTICE_MS = 5000
+
+  function clearSyncNotice() {
+    if (syncNoticeTimerRef.current != null) {
+      window.clearTimeout(syncNoticeTimerRef.current)
+      syncNoticeTimerRef.current = null
+    }
+    setSyncNotice('')
+  }
+
+  function showSyncNotice(message: string) {
+    const text = message.trim()
+    if (!text) {
+      clearSyncNotice()
+      return
+    }
+    if (syncNoticeTimerRef.current != null) {
+      window.clearTimeout(syncNoticeTimerRef.current)
+    }
+    setSyncNotice(text)
+    syncNoticeTimerRef.current = window.setTimeout(() => {
+      syncNoticeTimerRef.current = null
+      setSyncNotice('')
+    }, SYNC_NOTICE_MS)
+  }
 
   useEffect(() => {
     composerModeRef.current = composerMode
   }, [composerMode])
+
+  useEffect(() => {
+    return () => {
+      if (syncNoticeTimerRef.current != null) {
+        window.clearTimeout(syncNoticeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .health()
+      .then((health) => {
+        if (cancelled) return
+        setLlmModelId(health.llmModel || '')
+        setLlmModelLabel(health.llmModelLabel || health.llmModel || MODEL_FALLBACK_LABEL)
+        setLlmModels(health.llmModels || [])
+      })
+      .catch(() => {
+        if (cancelled) return
+        setLlmModelLabel(MODEL_FALLBACK_LABEL)
+        setLlmModels([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!modelMenuOpen && !accountPickerOpen) return
+    function onPointerDown(event: MouseEvent) {
+      const target = event.target as Node
+      if (modelMenuOpen && !modelPickerRef.current?.contains(target)) {
+        setModelMenuOpen(false)
+      }
+      if (accountPickerOpen && !accountPickerRef.current?.contains(target)) {
+        setAccountPickerOpen(false)
+      }
+    }
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      setModelMenuOpen(false)
+      setAccountPickerOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modelMenuOpen, accountPickerOpen])
+
+  const canSwitchModel = llmModels.length > 1
+
+  async function ensureAccountOptions() {
+    if (accountOptions.length > 0 || accountOptionsLoading) return
+    setAccountOptionsLoading(true)
+    try {
+      const list = await listAccountsFromApi()
+      setAccountOptions(list)
+    } catch {
+      setAccountOptions([])
+      showSyncNotice('客户列表加载失败，请稍后重试')
+    } finally {
+      setAccountOptionsLoading(false)
+    }
+  }
+
+  async function onOpenAccountPicker() {
+    setModelMenuOpen(false)
+    setAccountPickerOpen(true)
+    await ensureAccountOptions()
+  }
+
+  function onSelectAccount(account: AccountProfile) {
+    const currentRef = conversationRef.current.context.accountRef || conversationRef.current.context.accountId
+    if (account.accountRef === currentRef) {
+      setAccountPickerOpen(false)
+      return
+    }
+    setConversationState(
+      setAccountContext(conversationRef.current, {
+        accountRef: account.accountRef,
+        accountName: account.accountName,
+      }),
+    )
+    setAccountPickerOpen(false)
+    showSyncNotice(`已切换客户：${account.accountName}`)
+  }
+
+  async function onSelectLlmModel(modelId: string) {
+    if (!modelId || modelId === llmModelId || modelSwitching) {
+      setModelMenuOpen(false)
+      return
+    }
+    setModelSwitching(true)
+    try {
+      const result = await api.setLlmModel(modelId)
+      setLlmModelId(result.llmModel)
+      setLlmModelLabel(result.llmModelLabel || result.llmModel)
+      setLlmModels(result.llmModels || [])
+      setModelMenuOpen(false)
+      showSyncNotice(`已切换模型：${result.llmModelLabel || result.llmModel}`)
+    } catch (err) {
+      const detail =
+        err instanceof ApiRequestError
+          ? err.detail || err.message
+          : err instanceof Error
+            ? err.message
+            : '切换模型失败'
+      showSyncNotice(detail)
+      setModelMenuOpen(false)
+    } finally {
+      setModelSwitching(false)
+    }
+  }
 
   const messages = useMemo(() => conversation.messages, [conversation.messages])
   const isEmpty = messages.length === 0
@@ -381,6 +328,47 @@ function NativeChat({
   const canSend = hasSendable && !busy && !generating && composerMode === 'text'
   const accountKey = conversation.context.accountRef || conversation.context.accountId
   const activeAccountName = conversation.context.accountName?.trim() || ''
+  const visibleDrafts = useMemo(
+    () => drafts.filter((draft) => !isWorkflowOwnedDraft(draft, activeWorkflow)),
+    [drafts, activeWorkflow],
+  )
+
+  function persistWorkflow(next: WorkflowRun, messageId?: string) {
+    setActiveWorkflow(next)
+    const ctx = writeActiveWorkflow(conversationRef.current.context, next, messageId)
+    const saved = saveConversation({ ...conversationRef.current, context: ctx })
+    setConversationState(saved)
+  }
+
+  const workflowAnchorMessageId = useMemo(
+    () =>
+      resolveWorkflowAnchorMessageId(
+        conversation.messages,
+        readActiveWorkflowMessageId(conversation.context),
+      ) || null,
+    [conversation.messages, conversation.context],
+  )
+
+  // Rehydrate workflow from API after refresh / conversation switch (local snapshot already applied on switch).
+  useEffect(() => {
+    const conversationId = conversation.conversationId
+    const local = readActiveWorkflow(conversation.context)
+    if (!local?.id || !conversationId) return
+    let cancelled = false
+    void api
+      .getWorkflow(local.id, conversationId)
+      .then((res) => {
+        if (cancelled) return
+        persistWorkflow(res.workflow)
+      })
+      .catch(() => {
+        /* Keep local snapshot when API is unreachable. */
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only rehydrate on conversation change
+  }, [conversation.conversationId])
 
   useEffect(() => {
     const isIOS =
@@ -396,7 +384,8 @@ function NativeChat({
     if (voicePreferredRef.current) return
     if (!speech.supported) return
     voicePreferredRef.current = true
-    setComposerMode('voice')
+    const t = window.setTimeout(() => setComposerMode('voice'), 0)
+    return () => window.clearTimeout(t)
   }, [speech.supported, speech.provider])
 
   useEffect(() => {
@@ -408,22 +397,11 @@ function NativeChat({
     }
   }, [])
 
-  // Hydrate drafts from API on mount; merge with local mirror.
+  // Refresh the global draft mirror for other screens; do not inject into chat UI.
   useEffect(() => {
-    let cancelled = false
-    void refreshDraftsFromApi()
-      .then((serverDrafts) => {
-        if (cancelled) return
-        setDrafts(
-          serverDrafts.filter((draft) => draft.syncStatus !== 'Discarded').slice(0, 8),
-        )
-      })
-      .catch(() => {
-        /* keep local listDrafts() seed */
-      })
-    return () => {
-      cancelled = true
-    }
+    void refreshDraftsFromApi().catch(() => {
+      /* local mirror stays as-is */
+    })
   }, [])
 
   const attachmentsRef = useRef(attachments)
@@ -441,7 +419,6 @@ function NativeChat({
 
   useEffect(() => {
     if (!historyOpen) return
-    setConversationList(listConversations())
     function onPointerDown(event: MouseEvent | TouchEvent) {
       const target = event.target as Node | null
       if (!target) return
@@ -558,20 +535,6 @@ function NativeChat({
     setConversationList(listConversations())
   }
 
-  function formatConversationTime(iso: string) {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return ''
-    const now = new Date()
-    const sameDay =
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth() &&
-      date.getDate() === now.getDate()
-    if (sameDay) {
-      return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    }
-    return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
-  }
-
   function clearAttachments(list: PendingAttachment[] = attachments) {
     list.forEach((a) => {
       if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
@@ -666,7 +629,7 @@ function NativeChat({
     }
     setGenerating(true)
     setHistoryOpen(false)
-    setSyncNotice('')
+    clearSyncNotice()
 
     const pendingMsg: AgentMessage = {
       id: assistantId,
@@ -732,6 +695,8 @@ function NativeChat({
       setDrafts((prev) => {
         const next = [...prev]
         for (const draft of res.drafts) {
+          // Workflow owns its activity draft UI; keep mirror but skip parallel DraftCard.
+          if (res.workflow && isWorkflowOwnedDraft(draft, res.workflow)) continue
           const index = next.findIndex((item) => item.idempotencyKey === draft.idempotencyKey)
           if (index >= 0) next[index] = draft
           else next.unshift(draft)
@@ -744,7 +709,7 @@ function NativeChat({
       const fallbackSteps = (res.steps || []).filter(
         (step) => step.status === 'fallback' || step.status === 'error',
       )
-      setSyncNotice(
+      showSyncNotice(
         res.degraded_reason ||
           (res.mode === 'heuristic'
             ? '当前为规则兜底模式（模型未成功调用；请检查 API Key / 网络或 OPENAI_BASE_URL 代理）。'
@@ -790,6 +755,15 @@ function NativeChat({
         res.context,
       )
       setConversationState(next)
+      if (res.workflow) {
+        const anchorId =
+          resolveWorkflowAnchorMessageId(withSteps) ||
+          withSteps[withSteps.length - 1]?.id ||
+          assistantId
+        persistWorkflow(res.workflow, anchorId)
+      } else {
+        setActiveWorkflow(readActiveWorkflow(next.context) || null)
+      }
       console.info(
         `[chat] ok intent=${res.intent || '—'} mode=${res.mode || getOrchestratorMode()} ${res.latencyMs}ms`,
       )
@@ -967,8 +941,7 @@ function NativeChat({
       try {
         payloadAttachments = await toOrchestratorAttachments(pending)
       } catch {
-        setSyncNotice('附件读取失败，请重试或改用文字说明。')
-        window.setTimeout(() => setSyncNotice(''), 3200)
+        showSyncNotice('附件读取失败，请重试或改用文字说明。')
         return
       }
     }
@@ -1033,28 +1006,177 @@ function NativeChat({
     upsertDraft({ ...next, updatedAt: new Date().toISOString() })
   }
 
+  function workflowFromError(err: unknown): WorkflowRun | null {
+    if (!(err instanceof ApiRequestError) || !err.detail) return null
+    try {
+      const parsed = JSON.parse(err.detail) as { workflow?: WorkflowRun }
+      return parsed.workflow?.type === 'visit_followup' ? parsed.workflow : null
+    } catch {
+      return null
+    }
+  }
+
+  async function refreshActiveWorkflow(): Promise<WorkflowRun | null> {
+    const current = activeWorkflowRef.current
+    const conversationId = conversationRef.current.conversationId
+    if (!current?.id || !conversationId) return null
+    const res = await api.getWorkflow(current.id, conversationId)
+    persistWorkflow(res.workflow)
+    return res.workflow
+  }
+
+  async function runWorkflowMutation(
+    mutate: (version: number) => Promise<{ workflow: WorkflowRun }>,
+  ): Promise<WorkflowRun> {
+    const current = activeWorkflowRef.current
+    if (!current) throw new Error('无活动工作流')
+
+    const syncFromErr = async (err: unknown) => {
+      const embedded = workflowFromError(err)
+      if (embedded) {
+        persistWorkflow(embedded)
+        return embedded
+      }
+      try {
+        return await refreshActiveWorkflow()
+      } catch {
+        return null
+      }
+    }
+
+    try {
+      const res = await mutate(current.version)
+      persistWorkflow(res.workflow)
+      return res.workflow
+    } catch (err) {
+      const latest = await syncFromErr(err)
+      if (err instanceof ApiRequestError && err.status === 409 && latest) {
+        try {
+          const retried = await mutate(latest.version)
+          persistWorkflow(retried.workflow)
+          return retried.workflow
+        } catch (retryErr) {
+          await syncFromErr(retryErr)
+          throw retryErr
+        }
+      }
+      throw err
+    }
+  }
+
+  async function handleWorkflowConfirm(step: WorkflowStep, payload: unknown) {
+    if (!activeWorkflowRef.current || workflowBusy) return
+    setWorkflowBusy(true)
+    clearSyncNotice()
+    try {
+      await runWorkflowMutation((expectedVersion) =>
+        api.confirmWorkflowStep(activeWorkflowRef.current!.id, step.id, {
+          conversationId: conversationRef.current.conversationId,
+          expectedVersion,
+          payload,
+        }),
+      )
+      showSyncNotice(
+        step.kind === 'log_visit'
+          ? '拜访已保存，请继续审阅商机。'
+          : step.kind === 'update_opportunity'
+            ? '商机步骤已完成，请安排下次拜访。'
+            : '预约已保存。',
+      )
+      window.setTimeout(() => {
+        workflowStartRef.current?.scrollIntoView({
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? 'auto'
+            : 'smooth',
+          block: 'nearest',
+        })
+      }, 50)
+    } catch (err) {
+      throw new Error(workflowErrorMessage(err))
+    } finally {
+      setWorkflowBusy(false)
+    }
+  }
+
+  async function handleWorkflowSkip(step: WorkflowStep, reason?: string) {
+    if (!activeWorkflowRef.current || workflowBusy) return
+    setWorkflowBusy(true)
+    clearSyncNotice()
+    try {
+      await runWorkflowMutation((expectedVersion) =>
+        api.skipWorkflowStep(activeWorkflowRef.current!.id, step.id, {
+          conversationId: conversationRef.current.conversationId,
+          expectedVersion,
+          reason,
+        }),
+      )
+    } catch (err) {
+      throw new Error(workflowErrorMessage(err))
+    } finally {
+      setWorkflowBusy(false)
+    }
+  }
+
+  async function handleWorkflowRetry(step: WorkflowStep) {
+    if (!activeWorkflowRef.current || workflowBusy) return
+    setWorkflowBusy(true)
+    clearSyncNotice()
+    try {
+      await runWorkflowMutation((expectedVersion) =>
+        api.retryWorkflowStep(activeWorkflowRef.current!.id, step.id, {
+          conversationId: conversationRef.current.conversationId,
+          expectedVersion,
+        }),
+      )
+    } catch (err) {
+      throw new Error(workflowErrorMessage(err))
+    } finally {
+      setWorkflowBusy(false)
+    }
+  }
+
+  async function handleWorkflowEditCompleted(step: WorkflowStep, payload: unknown) {
+    if (!activeWorkflowRef.current || workflowBusy) return
+    setWorkflowBusy(true)
+    clearSyncNotice()
+    try {
+      await runWorkflowMutation((expectedVersion) =>
+        api.patchWorkflowStep(activeWorkflowRef.current!.id, step.id, {
+          conversationId: conversationRef.current.conversationId,
+          expectedVersion,
+          payload,
+        }),
+      )
+      showSyncNotice('已撤回未执行的下游建议，请重新确认本步。')
+    } catch (err) {
+      throw new Error(workflowErrorMessage(err))
+    } finally {
+      setWorkflowBusy(false)
+    }
+  }
+
   async function handleConfirm(draft: DraftPayload) {
     if (!canConfirmDraft(draft)) {
-      setSyncNotice('督导存在阻断项，请先补全必填信息后再确认同步。')
+      showSyncNotice('督导存在阻断项，请先补全必填信息后再确认同步。')
       return
     }
     setBusy(true)
-    setSyncNotice('')
+    clearSyncNotice()
     try {
       const { draft: synced, viaApi } = await confirmAndSyncDetailed(draft)
       setDrafts((prev) => prev.map((d) => (d.idempotencyKey === synced.idempotencyKey ? synced : d)))
       if (!viaApi) {
-        setSyncNotice(
+        showSyncNotice(
           '后端确认接口不可用：草稿已保留为同步失败，不会伪造 SAP 成功。请检查 API 后重试。',
         )
       } else if (synced.syncStatus === 'SyncFailed') {
-        setSyncNotice(synced.syncError || '同步失败，请修改后重试。')
+        showSyncNotice(synced.syncError || '同步失败，请修改后重试。')
       } else if (synced.syncStatus === 'Synced' && synced.kind === 'opportunity' && synced.confirmedAction === 'link_existing') {
-        setSyncNotice('已按督导建议关联既有商机，并追加本次拜访证据。')
+        showSyncNotice('已按督导建议关联既有商机，并追加本次拜访证据。')
       }
     } catch (err) {
       console.error('[chat] confirm/sync failed', err)
-      setSyncNotice('确认失败，请检查网络后重试。')
+      showSyncNotice('确认失败，请检查网络后重试。')
     } finally {
       setBusy(false)
     }
@@ -1065,6 +1187,15 @@ function NativeChat({
     setEmailDraft(draft)
     setEmailSendError(null)
     setEmailModalOpen(true)
+  }
+
+  function openFollowupTaskSheet(ui: MessageUiBlock) {
+    const action = followupActionFromPulse(ui)
+    const accountName = ui.title?.trim() || activeAccountName || '客户'
+    setTaskAction(action)
+    setTaskActivityId(ui.accountKey?.trim() || `chat_${accountName}`)
+    setTaskActivityTitle(accountName)
+    setTaskOrgName(accountName)
   }
 
   async function handleSendEmail(next: EmailDraftFields) {
@@ -1083,12 +1214,11 @@ function NativeChat({
       setEmailModalOpen(false)
       setEmailDraft(null)
       setEmailSourceMessageId(null)
-      setSyncNotice('邮件已发送')
-      window.setTimeout(() => setSyncNotice(''), 2800)
+      showSyncNotice('邮件已发送')
     } catch (err) {
       const message = err instanceof Error ? err.message : '发送失败，请稍后重试'
       setEmailSendError(message)
-      setSyncNotice('')
+      clearSyncNotice()
     } finally {
       setEmailSending(false)
     }
@@ -1106,19 +1236,33 @@ function NativeChat({
     }
   }
 
-  function onChip(chip: (typeof QUICK_CHIPS)[number]) {
+  function onChip(chip: { prompt: string }) {
+    setMoreChipsOpen(false)
     void send(chip.prompt)
+  }
+
+  function onContextChip(chip: (typeof CONTEXT_CHIPS)[number]) {
+    if (chip.id === 'more') {
+      setMoreChipsOpen((open) => !open)
+      return
+    }
+    if (chip.id === 'profile' && accountKey && onOpenAccount) {
+      onOpenAccount(accountKey)
+      return
+    }
+    if ('prompt' in chip && chip.prompt) onChip({ prompt: chip.prompt })
   }
 
   function onNewConversation() {
     if (generating) stopGeneration()
     clearAttachments()
     setConversationState(createConversation())
+    setActiveWorkflow(null)
     setDrafts([])
     setShowNewMsgHint(false)
     setHistoryOpen(false)
     setInput('')
-    setSyncNotice('')
+    clearSyncNotice()
   }
 
   function onToggleHistory() {
@@ -1138,11 +1282,12 @@ function NativeChat({
     const next = switchConversation(conversationId)
     if (!next) return
     setConversationState(next)
+    setActiveWorkflow(readActiveWorkflow(next.context) || null)
     setDrafts([])
     setShowNewMsgHint(false)
     setHistoryOpen(false)
     setInput('')
-    setSyncNotice('')
+    clearSyncNotice()
   }
 
   function onDeleteConversation(conversationId: string) {
@@ -1152,9 +1297,10 @@ function NativeChat({
     setConversationState(next)
     if (deletingActive) {
       clearAttachments()
+      setActiveWorkflow(readActiveWorkflow(next.context) || null)
       setDrafts([])
       setInput('')
-      setSyncNotice('')
+      clearSyncNotice()
       setShowNewMsgHint(false)
     }
   }
@@ -1180,109 +1326,45 @@ function NativeChat({
 
   return (
     <section className={`chat-screen${isEmpty ? ' is-empty' : ''}`} aria-busy={busy || generating}>
-      <header className="chat-screen__top">
-        {onBack ? (
-          <IconButton
-            className="chat-screen__back"
-            squared
-            aria-label="返回"
-            onClick={onBack}
-          >
-            <IconBack />
-          </IconButton>
-        ) : (
-          <span className="chat-screen__back-spacer" />
-        )}
-        <h1>销售 Copilot</h1>
-        <div className="chat-screen__actions">
-          <IconButton
-            className="chat-screen__action-btn"
-            squared
-            variant="ghost"
-            aria-label="新建对话"
-            title="新建对话"
-            onClick={onNewConversation}
-          >
-            <IconPlus />
-          </IconButton>
-          <IconButton
-            className={`chat-screen__action-btn chat-screen__history-toggle${historyOpen ? ' is-open' : ''}`}
-            squared
-            variant="ghost"
-            aria-label={historyOpen ? '收起对话列表' : '展开对话列表'}
-            aria-expanded={historyOpen}
-            title={historyOpen ? '收起对话列表' : '对话列表'}
-            onClick={onToggleHistory}
-          >
-            <IconChevronDown />
-          </IconButton>
-        </div>
-        {historyOpen ? (
-          <div className="chat-history-panel" ref={historyPanelRef} role="listbox" aria-label="对话列表">
-            <div className="chat-history-panel__head">
-              <strong>对话列表</strong>
-              <span>{conversationList.length} 条</span>
-            </div>
-            {conversationList.length === 0 ? (
-              <p className="chat-history-panel__empty">还没有历史对话</p>
-            ) : (
-              <ul className="chat-history-panel__list">
-                {conversationList.map((item) => (
-                  <li key={item.conversationId}>
-                    <button
-                      type="button"
-                      className={`chat-history-panel__item${item.active ? ' is-active' : ''}`}
-                      role="option"
-                      aria-selected={item.active}
-                      onClick={() => onSelectConversation(item.conversationId)}
-                    >
-                      <span className="chat-history-panel__title">{item.title}</span>
-                      <span className="chat-history-panel__meta">
-                        <span>{formatConversationTime(item.updatedAt)}</span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="chat-history-panel__delete"
-                      aria-label={`删除对话：${item.title}`}
-                      title="删除"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onDeleteConversation(item.conversationId)
-                      }}
-                    >
-                      <IconTrash />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <button
-              type="button"
-              className="chat-history-panel__new"
-              onClick={onNewConversation}
-            >
-              <IconPlus />
-              新建对话
-            </button>
-          </div>
-        ) : null}
-      </header>
+      <ChatHeader
+        onBack={onBack}
+        historyOpen={historyOpen}
+        historyPanelRef={historyPanelRef}
+        conversationList={conversationList}
+        onToggleHistory={onToggleHistory}
+        onNewConversation={onNewConversation}
+        onSelectConversation={onSelectConversation}
+        onDeleteConversation={onDeleteConversation}
+        llmModelId={llmModelId}
+        llmModelLabel={llmModelLabel}
+        llmModels={llmModels}
+        modelMenuOpen={modelMenuOpen}
+        modelSwitching={modelSwitching}
+        modelPickerRef={modelPickerRef}
+        canSwitchModel={canSwitchModel}
+        onToggleModelMenu={() => setModelMenuOpen((open) => !open)}
+        onSelectLlmModel={(modelId) => {
+          void onSelectLlmModel(modelId)
+        }}
+      />
 
       {activeAccountName ? (
-        <div className="chat-context-bar" role="status">
-          <span className="chat-context-bar__label">当前客户</span>
-          <strong className="chat-context-bar__name">{activeAccountName}</strong>
-          <button
-            type="button"
-            className="chat-context-bar__clear"
-            aria-label="清除当前客户上下文"
-            title="清除上下文"
-            onClick={() => setConversationState(clearAccountContext(conversationRef.current))}
-          >
-            清除
-          </button>
-        </div>
+        <ChatContextBar
+          accountName={activeAccountName}
+          accountKey={accountKey}
+          open={accountPickerOpen}
+          loading={accountOptionsLoading}
+          options={accountOptions}
+          pickerRef={accountPickerRef}
+          onToggle={() => {
+            if (accountPickerOpen) {
+              setAccountPickerOpen(false)
+              return
+            }
+            void onOpenAccountPicker()
+          }}
+          onSelect={onSelectAccount}
+        />
       ) : null}
 
       <div
@@ -1291,237 +1373,50 @@ function NativeChat({
         onScroll={onBodyScroll}
         aria-live="polite"
       >
-        {isEmpty && drafts.length === 0 ? (
-          <div className="chat-empty">
-            <div className="chat-empty__help">
-              <h2>我可以帮你</h2>
-              <ol>
-                {HELP_ITEMS.map((item, index) => (
-                  <li key={item}>
-                    <span className="chat-empty__num" aria-hidden>
-                      {index + 1}
-                    </span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-            <p className="chat-empty__hint">点快捷入口开始，或直接输入 / 语音提问。</p>
-          </div>
+        {isEmpty && visibleDrafts.length === 0 && !activeWorkflow ? (
+          <ChatEmpty />
         ) : (
-          <div className="chat-screen__feed">
-            {!isEmpty ? (
-              <div className="chat__thread" role="log" aria-relevant="additions">
-                {messages.map((m, index) => {
-                  const isUser = m.role === 'user'
-                  const showTime = shouldShowTimestamp(messages, index)
-                  const pending = m.deliveryStatus === 'pending'
-                  const stopped = m.deliveryStatus === 'stopped'
-                  const errored = m.deliveryStatus === 'error'
-                  const turnStart = !isUser && isAssistantTurnStart(messages, index)
-                  const turnEnd = !isUser && isAssistantTurnEnd(messages, index)
-                  const hasUiCard = Boolean(!isUser && !pending && !errored && m.ui)
-                  const uiHasAccountAction = Boolean(
-                    m.ui?.actions?.some((a) => a.id === 'open_account'),
-                  )
-                  const showAccountLink =
-                    Boolean(accountKey && onOpenAccount) &&
-                    !isUser &&
-                    turnEnd &&
-                    !pending &&
-                    !errored &&
-                    !uiHasAccountAction
-                  const timeLabel = pending
-                    ? '正在回复'
-                    : isUser
-                      ? formatMessageTime(m.createdAt)
-                      : stopped
-                        ? `已停止 · ${formatMessageTime(m.completedAt || m.createdAt)}`
-                        : formatMessageTime(m.completedAt || m.createdAt)
-                  const showTimeRow = showTime || pending
-                  const realSources = (m.sources || []).filter(
-                    (s) => s.ref !== 'none' && s.label !== '无来源',
-                  )
-                  const showSourceRow =
-                    !isUser && !pending && !errored && realSources.length > 0
-                  const showFooter = showSourceRow || showTimeRow
-
-                  return (
-                    <div
-                      key={m.id}
-                      className={`chat-row chat-row--${isUser ? 'user' : 'assistant'}${turnStart ? ' is-turn-start' : ''}${turnEnd ? ' is-turn-end' : ''}`}
-                    >
-                      {turnStart ? (
-                        <div className="chat-row__identity">
-                          <span className="chat-row__avatar" aria-hidden>
-                            <IconSpark />
-                          </span>
-                          <div className="chat-row__identity-copy">
-                            <span className="chat-row__bot-name">{messageAgentName(m)}</span>
-                            {m.agent_id && m.agent_id !== messageAgentName(m) ? (
-                              <span className="chat-row__agent-id">{m.agent_id}</span>
-                            ) : null}
-                          </div>
-                          {pending ? (
-                            <span className="chat-row__live" aria-live="polite">
-                              正在处理
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <article
-                        className={[
-                          'chat-bubble',
-                          `chat-bubble--${isUser ? 'user' : 'assistant'}`,
-                          pending ? 'is-pending' : '',
-                          stopped ? 'is-stopped' : '',
-                          errored ? 'is-error' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                      >
-                        {pending ? (
-                          <div className="chat-progress" role="status">
-                            <span className="chat-progress__dot" aria-hidden />
-                            <span>{m.progressLabel || '正在处理'}</span>
-                          </div>
-                        ) : null}
-
-                        {m.content ? (
-                          <p
-                            className={`chat-bubble__text${errored ? ' is-error-text' : ''}${hasUiCard ? ' is-with-ui' : ''}`}
-                          >
-                            {m.content}
-                          </p>
-                        ) : null}
-
-                        {hasUiCard && m.ui ? (
-                          <MessageUiCard
-                            ui={m.ui}
-                            emailSent={sentEmailMessageIds.has(m.id)}
-                            onOpenAccount={onOpenAccount}
-                            onOpenOpportunity={onOpenOpportunity}
-                            onOpenEmailDraft={(draft) => openEmailDraft(m.id, draft)}
-                            onSendExample={(text) => {
-                              void send(text)
-                            }}
-                          />
-                        ) : null}
-
-                        {stopped ? (
-                          <p className="chat-bubble__stopped" role="status">
-                            已停止生成
-                          </p>
-                        ) : null}
-
-                        {errored ? (
-                          <div className="chat-bubble__error-actions">
-                            <span className="chat-bubble__error-kind">
-                              {failureLabel(m.failureKind)}
-                            </span>
-                            <button
-                              type="button"
-                              className="chat-bubble__retry"
-                              onClick={() => retryMessage(m)}
-                              disabled={busy || generating || !m.retryUtterance}
-                            >
-                              重试
-                            </button>
-                            {m.failureKind === 'query' || m.failureKind === 'unknown' ? (
-                              <button
-                                type="button"
-                                className="chat-bubble__retry is-secondary"
-                                onClick={() => {
-                                  setInput('换个说法：请说明客户名称和我想查的内容')
-                                  window.setTimeout(() => inputRef.current?.focus(), 40)
-                                }}
-                              >
-                                换种说法
-                              </button>
-                            ) : null}
-                            {accountKey && onOpenAccount ? (
-                              <button
-                                type="button"
-                                className="chat-bubble__retry is-secondary"
-                                onClick={() => onOpenAccount(accountKey)}
-                              >
-                                去客户画像
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-
-                        {showAccountLink && accountKey ? (
-                          <div className="chat-bubble__meta">
-                            <button
-                              type="button"
-                              className="chat-action-link"
-                              onClick={() => onOpenAccount?.(accountKey)}
-                            >
-                              查看客户画像
-                            </button>
-                          </div>
-                        ) : null}
-                      </article>
-
-                      {showFooter ? (
-                        <div className="chat-row__footer">
-                          {showSourceRow ? (
-                            <div className="chat-row__sources" aria-label="信息来源">
-                              <SourceChips sources={realSources} />
-                            </div>
-                          ) : null}
-                          {showTimeRow ? (
-                            <time
-                              className="chat-row__time"
-                              dateTime={isUser ? m.createdAt : m.completedAt || m.createdAt}
-                            >
-                              {timeLabel}
-                            </time>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : null}
-
-            {drafts.length > 0 ? (
-              <section className="chat-drafts" aria-label="本轮草稿">
-                <div ref={draftsStartRef} className="chat-drafts__anchor" aria-hidden />
-                <div className="chat-drafts__head">
-                  <strong>本轮草稿</strong>
-                  {drafts.some((d) => d.kind === 'opportunity') && onOpenOpportunity ? (
-                    <button type="button" className="chat-action-link" onClick={onOpenOpportunity}>
-                      打开商机屏
-                      <span aria-hidden>→</span>
-                    </button>
-                  ) : null}
-                </div>
-                <div className="chat-drafts__list">
-                  {drafts.map((d) => (
-                    <DraftCard
-                      key={d.idempotencyKey}
-                      draft={d}
-                      busy={busy || generating}
-                      onChange={updateDraft}
-                      onConfirm={(draft) => {
-                        void handleConfirm(draft)
-                      }}
-                      onDiscard={(draft) => {
-                        void handleDiscard(draft)
-                      }}
-                      onRetry={(draft) => {
-                        void handleConfirm({ ...draft, syncStatus: 'Draft' })
-                      }}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-          </div>
+          <ChatMessageList
+            messages={messages}
+            isEmpty={isEmpty}
+            accountKey={accountKey}
+            busy={busy}
+            generating={generating}
+            workflowBusy={workflowBusy}
+            activeWorkflow={activeWorkflow}
+            workflowAnchorMessageId={workflowAnchorMessageId}
+            visibleDrafts={visibleDrafts}
+            sentEmailMessageIds={sentEmailMessageIds}
+            draftsStartRef={draftsStartRef}
+            workflowStartRef={workflowStartRef}
+            onOpenAccount={onOpenAccount}
+            onOpenOpportunity={onOpenOpportunity}
+            onCreateFollowupTask={openFollowupTaskSheet}
+            onOpenEmailDraft={openEmailDraft}
+            onSendExample={(text) => {
+              void send(text)
+            }}
+            onRetryMessage={retryMessage}
+            onFocusComposerWithPrompt={(text) => {
+              setInput(text)
+              window.setTimeout(() => inputRef.current?.focus(), 40)
+            }}
+            onPersistWorkflow={persistWorkflow}
+            onConfirmWorkflowStep={handleWorkflowConfirm}
+            onSkipWorkflowStep={handleWorkflowSkip}
+            onRetryWorkflowStep={handleWorkflowRetry}
+            onEditCompletedWorkflowStep={handleWorkflowEditCompleted}
+            onUpdateDraft={updateDraft}
+            onConfirmDraft={(draft) => {
+              void handleConfirm(draft)
+            }}
+            onDiscardDraft={(draft) => {
+              void handleDiscard(draft)
+            }}
+            onRetryDraft={(draft) => {
+              void handleConfirm({ ...draft, syncStatus: 'Draft' })
+            }}
+          />
         )}
       </div>
 
@@ -1531,197 +1426,38 @@ function NativeChat({
         </button>
       ) : null}
 
-      {syncNotice ? (
-        <div className="chat-notice" role="status">
-          <span>{syncNotice}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setSyncNotice('')}>
-            ×
-          </button>
-        </div>
-      ) : null}
+      {syncNotice ? <ChatNotice message={syncNotice} onClose={clearSyncNotice} /> : null}
 
-      <div className="chat-dock">
-        {isEmpty ? (
-          <div className="chat-dock__chips">
-            {QUICK_CHIPS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                className="chat-dock__chip"
-                disabled={busy || generating}
-                onClick={() => onChip(chip)}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {attachments.length > 0 ? (
-          <div className="chat-dock__files" aria-label="待发送附件">
-            {attachments.map((a) => (
-              <span key={a.id} className="chat-dock__file">
-                {a.previewUrl ? (
-                  <img className="chat-dock__file-thumb" src={a.previewUrl} alt="" />
-                ) : null}
-                <span className="chat-dock__file-name" title={`${a.name} · ${a.sizeLabel}`}>
-                  {a.name}
-                </span>
-                <button
-                  type="button"
-                  className="chat-dock__file-remove"
-                  aria-label={`移除 ${a.name}`}
-                  onClick={() => removeAttachment(a.id)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          className="visually-hidden"
-          accept={ATTACH_ACCEPT}
-          multiple
-          hidden
-          onChange={(e) => onPickFiles(e.target.files)}
-        />
-
-        <form
-          className={`chat-dock__composer${composerMode === 'voice' ? ' is-voice' : ''}`}
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (busy || generating || composerMode === 'voice') return
-            void send(input)
-          }}
-        >
-          <button
-            type="button"
-            className={`chat-dock__attach${attachments.length ? ' is-active' : ''}`}
-            aria-label="添加附件（图片将尝试识别，文本会读入内容）"
-            title="可上传图片或文本；图片需服务端配置 VISION_MODEL 才能识图像素"
-            disabled={busy || generating || attachments.length >= ATTACH_MAX_COUNT}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <IconPaperclip />
-          </button>
-
-          {composerMode === 'text' ? (
-            <textarea
-              ref={inputRef}
-              value={input}
-              placeholder={generating ? '正在生成回复…' : '请输入'}
-              rows={1}
-              inputMode="text"
-              enterKeyHint="send"
-              autoComplete="off"
-              autoCorrect="on"
-              autoCapitalize="sentences"
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={onComposerKeyDown}
-              onFocus={() => {
-                pinToLatestForKeyboard()
-              }}
-              onClick={() => {
-                // Some Android browsers focus without resizing until the next tap frame.
-                pinToLatestForKeyboard()
-              }}
-              aria-label="请输入，Enter 发送，Shift+Enter 换行"
-            />
-          ) : (
-            <button
-              type="button"
-              className={`chat-dock__voice-pad${speech.listening ? ' is-listening' : ''}${
-                pendingSpeakText ? ' is-replay' : ''
-              }`}
-              aria-label={
-                pendingSpeakText
-                  ? '点按播报回复'
-                  : speech.listening
-                    ? '点按结束录音'
-                    : '点按说话'
-              }
-              aria-pressed={speech.listening}
-              disabled={busy || generating || (!speech.supported && !pendingSpeakText)}
-              onClick={(event) => {
-                event.preventDefault()
-                toggleVoicePad()
-              }}
-              onContextMenu={(event) => event.preventDefault()}
-            >
-              <span className="chat-dock__voice-bars" aria-hidden>
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-              <span aria-hidden>
-                {pendingSpeakText
-                  ? '点按播报回复'
-                  : speech.listening
-                    ? speech.ready
-                      ? '点按结束'
-                      : '准备中…'
-                    : '点按说话'}
-              </span>
-            </button>
-          )}
-
-          {composerMode === 'text' ? (
-            <button
-              type="button"
-              className="chat-dock__mic"
-              aria-label="切换到语音输入"
-              title="语音输入"
-              disabled={busy || generating}
-              onClick={enterVoiceMode}
-            >
-              <IconMic />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="chat-dock__mic is-keyboard"
-              aria-label="切换键盘输入"
-              title="切换键盘输入"
-              onClick={exitVoiceMode}
-            >
-              <IconKeyboard />
-            </button>
-          )}
-
-          {generating ? (
-            <button
-              type="button"
-              className="chat-dock__send is-stop"
-              aria-label="停止生成"
-              title="停止生成"
-              onClick={stopGeneration}
-            >
-              <IconStop />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className={`chat-dock__send${canSend ? ' is-ready' : ''}`}
-              aria-label="发送"
-              title="发送"
-              disabled={!canSend}
-            >
-              <IconSendUp />
-            </button>
-          )}
-        </form>
-
-        {composerMode === 'voice' && !speech.supported ? (
-          <p className="chat-dock__voice-status is-warn" role="status">
-            当前浏览器不支持语音识别
-          </p>
-        ) : null}
-      </div>
+      <ChatDock
+        isEmpty={isEmpty}
+        busy={busy}
+        generating={generating}
+        canSend={canSend}
+        input={input}
+        composerMode={composerMode}
+        moreChipsOpen={moreChipsOpen}
+        attachments={attachments}
+        speechSupported={speech.supported}
+        speechListening={speech.listening}
+        speechReady={speech.ready}
+        pendingSpeakText={pendingSpeakText}
+        inputRef={inputRef}
+        fileInputRef={fileInputRef}
+        onChip={onChip}
+        onContextChip={onContextChip}
+        onRemoveAttachment={removeAttachment}
+        onPickFiles={onPickFiles}
+        onEnterVoiceMode={enterVoiceMode}
+        onExitVoiceMode={exitVoiceMode}
+        onToggleVoicePad={toggleVoicePad}
+        onInputChange={setInput}
+        onComposerKeyDown={onComposerKeyDown}
+        onComposerFocus={pinToLatestForKeyboard}
+        onSend={() => {
+          void send(input)
+        }}
+        onStopGeneration={stopGeneration}
+      />
 
       <EmailComposeModal
         open={emailModalOpen}
@@ -1735,6 +1471,18 @@ function NativeChat({
         }}
         onSend={(next) => {
           void handleSendEmail(next)
+        }}
+      />
+
+      <AddInsightTaskSheet
+        open={Boolean(taskAction)}
+        action={taskAction}
+        activityId={taskActivityId}
+        activityTitle={taskActivityTitle}
+        orgName={taskOrgName}
+        onClose={() => setTaskAction(null)}
+        onAdded={({ dueDate }) => {
+          showSyncNotice(`已添加跟进任务 · ${formatDueDateLabel(dueDate)}`)
         }}
       />
     </section>
