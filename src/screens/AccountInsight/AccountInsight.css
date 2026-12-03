@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
-  padding: 0 var(--space-4) 1.25rem;
+  padding: 0 var(--page-pad-x) 1.25rem;
   background:
     radial-gradient(110% 60% at 100% 0%, color-mix(in srgb, var(--blue-soft) 70%, transparent) 0%, transparent 45%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg-soft) 88%, #dfe8f3) 0%, var(--bg) 100%);
@@ -180,7 +180,7 @@
 }
 
 .account-profile__actions .btn {
-  min-height: 40px;
+  min-height: var(--touch-min);
   padding: 0.45rem 0.55rem;
   display: inline-flex;
   align-items: center;
@@ -207,8 +207,8 @@
 }
 
 .account-profile__tab {
-  min-height: 34px;
-  padding: 0.3rem 0.65rem;
+  min-height: 40px;
+  padding: 0.35rem 0.7rem;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface-solid);
@@ -216,6 +216,8 @@
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .account-profile__tab.is-active {
@@ -651,55 +653,76 @@
   100% { background-position: -100% 0; }
 }
 
-.account-profile__confirm {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: rgba(15, 23, 42, 0.45);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: var(--space-4);
-}
-
-.account-profile__confirm-card {
-  width: min(100%, 420px);
-  background: var(--surface-solid);
-  border-radius: var(--radius);
-  padding: var(--space-4);
-  box-shadow: var(--shadow-sheet);
-}
-
-.account-profile__confirm-card h3 {
-  margin: 0 0 var(--space-2);
-}
-
-.account-profile__confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-
 .account-profile__toast {
+  /* Shared toast surface; keep sticky so it rides above scroll content */
   position: sticky;
   bottom: 0.5rem;
+  z-index: 5;
   margin: 0;
   padding: 0.7rem 0.9rem;
   border-radius: var(--radius-sm);
   background: var(--text);
   color: var(--surface-solid);
   font-size: 0.82rem;
-  z-index: 5;
+  font-weight: 650;
+  box-shadow: var(--shadow-soft);
 }
 
-@media (max-width: 360px) {
+@media (max-width: 430px) {
   .account-profile__actions {
     grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
   }
 
   .account-profile__actions .btn--accent {
     grid-column: 1 / -1;
+  }
+
+  .account-profile__actions .btn {
+    font-size: 0.78rem;
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .account-profile__tabs {
+    top: 52px;
+    gap: 0.25rem;
+  }
+
+  .account-profile__tab {
+    min-height: 36px;
+    padding: 0.28rem 0.55rem;
+    font-size: 0.72rem;
+  }
+
+  .account-profile__stat {
+    padding: 0.4rem 0.45rem;
+  }
+
+  .account-profile__stat strong {
+    font-size: 0.88rem;
+  }
+
+  .account-profile__toast {
+    margin-left: calc(var(--page-pad-x) * -0.25);
+    margin-right: calc(var(--page-pad-x) * -0.25);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .account-profile {
+    gap: 0.45rem;
+    padding-bottom: var(--space-3);
+  }
+
+  .account-profile__tabs {
+    top: 44px;
+  }
+
+  .account-profile__actions .btn {
+    min-height: 40px;
   }
 }
 

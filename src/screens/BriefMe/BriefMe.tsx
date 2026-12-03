@@ -240,11 +240,10 @@ export function BriefMe({ open, onClose, playRequestId = 0 }: Props) {
         playlistRef.current = false
         setPlaying(false)
         const blocked = error.error === 'not-allowed'
-        if (blocked && autoPlay) {
+        if (blocked || autoPlay) {
+          // Keep retry armed — mobile often blocks the first async play after unlock.
           pendingAutoRetryRef.current = true
-          // Keep armed so a later tap / swipe can resume the playlist.
-        } else if (blocked) {
-          pendingAutoRetryRef.current = true
+          if (!blocked) userArmedPlayRef.current = false
         } else {
           userArmedPlayRef.current = false
         }
@@ -301,6 +300,7 @@ export function BriefMe({ open, onClose, playRequestId = 0 }: Props) {
     if (!open) {
       stopSpeak()
       setDragX(0)
+      pendingAutoRetryRef.current = false
       return
     }
     pageRef.current = 0
@@ -308,16 +308,27 @@ export function BriefMe({ open, onClose, playRequestId = 0 }: Props) {
     setElapsed(0)
     setDragX(0)
     setTtsError('')
+    // Always autoplay on open. playRequestId>0 means parent already unlocked in a tap.
+    if (playRequestId > 0) {
+      unlockSpeech()
+    } else {
+      // Cold open: still try; if browser blocks, first tap on sheet retries.
+      pendingAutoRetryRef.current = true
+    }
     let cancelled = false
+    let innerRaf = 0
     const start = () => {
       if (cancelled) return
       speakPage(0, { fromUserGesture: true, playlist: true, autoPlay: true })
     }
-    // rAF keeps unlock (parent tap) from racing cancel in the same tick.
-    const t = window.requestAnimationFrame(start)
+    // Double-rAF: let React commit after parent unlockSpeech() in the same tap.
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(start)
+    })
     return () => {
       cancelled = true
-      window.cancelAnimationFrame(t)
+      window.cancelAnimationFrame(outerRaf)
+      window.cancelAnimationFrame(innerRaf)
       // Closing / remounting mid-fetch must kill audio immediately.
       stopSpeak()
     }

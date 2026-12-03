@@ -55,6 +55,8 @@ npm run dev
 | `OPENAI_BASE_URL` | 默认 `https://api.openai.com`（走 `/v1/responses`） |
 | `DATAVERSE_URL` + Token 或 Client Credentials | **必填**；读写真实 Dataverse 表 |
 | `DATAVERSE_PREFIX` | 表前缀，如 `hc` |
+| `API_ACCESS_TOKEN` | 可选本地；**公网必填**；前端配同值 `VITE_API_ACCESS_TOKEN` |
+| `CORS_ORIGINS` | 可选；逗号分隔允许的浏览器源（空=反射任意，仅适合本地） |
 | `WEB_SEARCH_API_KEY` | 可选；通用助手实时网页检索（Serper/Tavily） |
 | `WEB_SEARCH_PROVIDER` | `serper`（默认）或 `tavily` |
 | `WEB_FETCH_ENABLED` | 可选；抓取 https 页面（有搜索 Key 时默认开启） |

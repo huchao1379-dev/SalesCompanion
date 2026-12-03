@@ -49,9 +49,10 @@ export function EmailComposeModal({
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toTrimmed)
   const canSend =
     Boolean(toTrimmed && emailOk && subject.trim() && body.trim()) && !busy
+  const host = document.querySelector('.app-shell') || document.body
 
   return createPortal(
-    <div className="email-compose-root" role="presentation">
+    <div className="email-compose-root ui-overlay-root" role="presentation">
       <button
         type="button"
         className="email-compose__scrim"
@@ -62,11 +63,14 @@ export function EmailComposeModal({
         }}
       />
       <div
-        className={`email-compose${busy ? ' is-busy' : ''}`}
+        className={`email-compose ui-sheet${busy ? ' is-busy' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
       >
+        <div className="ui-sheet__grab" aria-hidden>
+          <span className="ui-sheet__handle" />
+        </div>
         <header className="email-compose__head">
           <div className="email-compose__title-row">
             <span className="email-compose__icon" aria-hidden>
@@ -154,6 +158,6 @@ export function EmailComposeModal({
         </footer>
       </div>
     </div>,
-    document.body,
+    host,
   )
 }

@@ -102,8 +102,8 @@ AI 主动给草稿，用户只做「确认 / 微调 / 拒绝」三选一。
 | --- | --- |
 | 应用类型 | Power Apps **Code App**（React） |
 | 配置 | [`power.config.json`](../power.config.json) → `appDisplayName: SalesCompanion` |
-| 当前代码 | Vite + React 模板；业务屏尚未实现 |
-| 下一步 | 按 [12 Phase 1 开工指南](12-phase1-build-guide.md) 落地首个拜访闭环 |
+| 当前代码 | React 移动 UI（首页 / 拜访录入 / 对话 / 客户 / 商机）+ 自研 Orchestrator + **Dataverse Web API** |
+| Demo 执行 | 范围以 [15](15-demo-scope-matrix.md) / [14](14-demo-plan.md) 为准；生产愿景见本文与 [09](09-implementation-roadmap.md) |
 
 ## 相关文档
 

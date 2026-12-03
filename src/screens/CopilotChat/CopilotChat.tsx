@@ -70,11 +70,14 @@ import {
   classifyFailure,
   followupActionFromPulse,
   formatBytes,
+  fileToPreviewDataUrl,
   guessAttachmentMime,
+  isImageAttachment,
   isWorkflowOwnedDraft,
   normalizeAssistantMessages,
   progressPhasesFor,
   resolveWorkflowAnchorMessageId,
+  revokeAttachmentPreview,
   stripSpeakable,
   toMessageAttachmentPreviews,
   toOrchestratorAttachments,
@@ -237,9 +240,15 @@ function NativeChat({
 
   useEffect(() => {
     if (!modelMenuOpen && !accountPickerOpen) return
-    function onPointerDown(event: MouseEvent) {
-      const target = event.target as Node
-      if (modelMenuOpen && !modelPickerRef.current?.contains(target)) {
+    function onPointerDown(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node | null
+      if (!target) return
+      const el = target as Element
+      // Portaled mobile model sheet lives under body, outside pickerRef.
+      const inModelMenu =
+        typeof el.closest === 'function' &&
+        Boolean(el.closest('.model-switcher__menu, .model-switcher__portal'))
+      if (modelMenuOpen && !modelPickerRef.current?.contains(target) && !inModelMenu) {
         setModelMenuOpen(false)
       }
       if (accountPickerOpen && !accountPickerRef.current?.contains(target)) {
@@ -252,9 +261,11 @@ function NativeChat({
       setAccountPickerOpen(false)
     }
     document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('touchstart', onPointerDown, { passive: true })
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('touchstart', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [modelMenuOpen, accountPickerOpen])
@@ -413,9 +424,7 @@ function NativeChat({
   }, [attachments])
   useEffect(() => {
     return () => {
-      attachmentsRef.current.forEach((a) => {
-        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
-      })
+      attachmentsRef.current.forEach((a) => revokeAttachmentPreview(a.previewUrl))
       genRef.current?.controller.abort()
     }
   }, [])
@@ -539,14 +548,12 @@ function NativeChat({
   }
 
   function clearAttachments(list: PendingAttachment[] = attachments) {
-    list.forEach((a) => {
-      if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
-    })
+    list.forEach((a) => revokeAttachmentPreview(a.previewUrl))
     setAttachments([])
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
-  function onPickFiles(fileList: FileList | null) {
+  async function onPickFiles(fileList: FileList | null) {
     if (!fileList?.length) return
     const incoming = Array.from(fileList)
     const next: PendingAttachment[] = []
@@ -562,14 +569,23 @@ function NativeChat({
         continue
       }
       const mime = guessAttachmentMime(file)
-      const isImage = mime.startsWith('image/')
+      const isImage = isImageAttachment(file, mime)
+      // Compressed data: thumb — full camera JPEGs get stripped from storage otherwise.
+      let previewUrl: string | undefined
+      if (isImage) {
+        try {
+          previewUrl = await fileToPreviewDataUrl(file)
+        } catch {
+          previewUrl = undefined
+        }
+      }
       next.push({
         id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         file,
-        name: file.name,
+        name: file.name || (isImage ? '图片' : '附件'),
         sizeLabel: formatBytes(file.size),
         kind: isImage ? 'image' : 'file',
-        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        previewUrl,
       })
     }
 
@@ -581,7 +597,7 @@ function NativeChat({
   function removeAttachment(id: string) {
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id)
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      revokeAttachmentPreview(target?.previewUrl)
       return prev.filter((a) => a.id !== id)
     })
   }
@@ -620,7 +636,15 @@ function NativeChat({
     const controller = new AbortController()
     const generationId = ++genSeqRef.current
     const assistantId = opts?.retryAssistantId || uid('asst')
-    const requestAttachments = opts?.attachments?.length ? opts.attachments : undefined
+    const existing = opts?.retryAssistantId
+      ? conversationRef.current.messages.find((m) => m.id === opts.retryAssistantId)
+      : undefined
+    const requestAttachments =
+      opts?.attachments?.length
+        ? opts.attachments
+        : existing?.retryAttachments?.length
+          ? existing.retryAttachments
+          : undefined
     const hasAttachments = Boolean(requestAttachments?.length)
 
     // Reserve the slot immediately so a second Enter cannot start another turn.
@@ -647,6 +671,7 @@ function NativeChat({
       deliveryStatus: 'pending',
       progressLabel: progressPhasesFor(utterance, hasAttachments)[0]?.label || PROGRESS_PHASES[0].label,
       retryUtterance: utterance,
+      retryAttachments: requestAttachments,
     }
 
     let base = conversationRef.current
@@ -661,6 +686,7 @@ function NativeChat({
         progressLabel: progressPhasesFor(utterance, hasAttachments)[0]?.label || PROGRESS_PHASES[0].label,
         failureKind: undefined,
         retryUtterance: utterance,
+        retryAttachments: requestAttachments,
         agent_id: 'Orchestrator',
         agent_name: BOT_NAME,
         agent_chain: undefined,
@@ -673,21 +699,39 @@ function NativeChat({
     const handle = genRef.current!
     const stopTicker = startProgressTicker(assistantId, generationId, utterance, hasAttachments)
 
+    const runAgent = CHAT_PROVIDER === 'deepseek' ? orchestrate : copilotOrchestrate
+    const buildReq = () => ({
+      utterance,
+      turnId: assistantId,
+      llmModel: llmModelId || undefined,
+      attachments: requestAttachments,
+      context: {
+        ...conversationRef.current.context,
+        conversationId: conversationRef.current.conversationId,
+      },
+    })
+
     try {
-      const runAgent = CHAT_PROVIDER === 'deepseek' ? orchestrate : copilotOrchestrate
-      const res = await runAgent(
-        {
-          utterance,
-          turnId: assistantId,
-          llmModel: llmModelId || undefined,
-          attachments: requestAttachments,
-          context: {
-            ...conversationRef.current.context,
-            conversationId: conversationRef.current.conversationId,
-          },
-        },
-        { signal: controller.signal },
-      )
+      let res: Awaited<ReturnType<typeof runAgent>>
+      try {
+        res = await runAgent(buildReq(), { signal: controller.signal })
+      } catch (firstErr) {
+        // Mobile radios often drop the first large POST after idle; one quiet retry.
+        const networkish =
+          (firstErr instanceof ApiRequestError && firstErr.kind === 'network') ||
+          (firstErr instanceof Error &&
+            /failed to fetch|network|load failed|连接/i.test(firstErr.message))
+        const aborted =
+          handle.stopped ||
+          controller.signal.aborted ||
+          (firstErr instanceof ApiRequestError && firstErr.kind === 'abort')
+        if (!networkish || aborted || genRef.current?.id !== generationId) throw firstErr
+        await new Promise((r) => window.setTimeout(r, 450))
+        if (handle.stopped || controller.signal.aborted || genRef.current?.id !== generationId) {
+          throw firstErr
+        }
+        res = await runAgent(buildReq(), { signal: controller.signal })
+      }
 
       // Superseded by a newer turn — ignore. If stop raced with a finished response,
       // prefer the completed reply over a "stopped" label.
@@ -831,6 +875,7 @@ function NativeChat({
         confidence: 0,
         sources: [],
         retryUtterance: utterance,
+        retryAttachments: requestAttachments,
       })
       setConversationState(next)
     } finally {
@@ -839,8 +884,11 @@ function NativeChat({
         genRef.current = null
       }
       setGenerating(Boolean(genRef.current))
-      // Voice mode keeps the soft keyboard closed on mobile.
-      if (composerModeRef.current !== 'voice') inputRef.current?.focus()
+      // Don't steal focus on phones — opening the keyboard mid-flight can cancel fetches.
+      const coarse =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+      if (!coarse && composerModeRef.current !== 'voice') inputRef.current?.focus()
     }
   }
 
@@ -1005,7 +1053,10 @@ function NativeChat({
   function retryMessage(m: AgentMessage) {
     if (busy || generating || !m.retryUtterance) return
     stickToBottomRef.current = true
-    void runGeneration(m.retryUtterance, { retryAssistantId: m.id })
+    void runGeneration(m.retryUtterance, {
+      retryAssistantId: m.id,
+      attachments: m.retryAttachments,
+    })
   }
 
   function updateDraft(next: DraftPayload) {
@@ -1444,7 +1495,13 @@ function NativeChat({
         </button>
       ) : null}
 
-      {syncNotice ? <ChatNotice message={syncNotice} onClose={clearSyncNotice} /> : null}
+      {syncNotice ? (
+        <ChatNotice
+          message={syncNotice}
+          durationMs={SYNC_NOTICE_MS}
+          onClose={clearSyncNotice}
+        />
+      ) : null}
 
       <ChatDock
         isEmpty={isEmpty}

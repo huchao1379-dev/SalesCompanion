@@ -12,9 +12,9 @@
 | --- | --- |
 | Copilot Studio / Teams Copilot | **不做** → 自研 Orchestrator |
 | AI Builder | **不做** → DeepSeek 结构化输出 |
-| LLM | **仅 DeepSeek** |
-| Dataverse | **必做** · 唯一真实数据源 |
-| Virtual Tables → SAP | **不做真实 VT** → 普通表 + 种子数据临时代替 |
+| LLM | Demo 默认 **DeepSeek**（也可 OpenAI / 智谱；无 Key 时启发式） |
+| Dataverse | **必做** · **唯一运行时数据源 = Web API**（内存种子已移除） |
+| Virtual Tables → SAP | **不做真实 VT** → Dataverse 普通表 + 环境内主数据临时代替 |
 | Service Bus → SAP | **不做** → `syncstatus` 模拟 draft → confirmed → synced |
 
 原方案 6 个月路线、SKU、收益、ALM 全套仍保留在 `docs/01–11` 作**愿景文档**；**当前执行以 Demo 为准**。
@@ -95,10 +95,11 @@
 
 | 项 | 结论 |
 | --- | --- |
-| DeepSeek API 客户端 | **必做** |
-| Dataverse Web API 仓储（读客户、写草稿） | **后续轨**（Demo 验收以种子内存库为准；见 [19](19-agent-reply-ui-hardening.md)） |
-| 种子数据 3～5 家医院（含仁济 + N17 商机） | **必做** |
+| DeepSeek / 多厂商 LLM 客户端 | **必做**（默认 DeepSeek） |
+| Dataverse Web API 仓储（读客户、写草稿） | **必做（已落地）** · 见 `dataverse/README.md` |
+| 环境内主数据（含仁济 + N17 类商机） | **必做** · 写入真实 DV 表，非 `seed.json` |
 | `synced` 状态模拟（无真实 SB） | **必做** |
+| API 访问令牌（`API_ACCESS_TOKEN`） | **公网必做** · 本地可空 |
 | 独立业务库（SQLite/Postgres 作 SoR） | **不做** |
 | 真实 SAP Connector / VT / Service Bus | **不做** |
 | Power Apps Code App 打包上架 | **不强制**（现 Vite SPA 即可演示） |
@@ -122,18 +123,19 @@
 ## 7. Demo 验收 Checklist（摘自计划）
 
 - [x] 无 Copilot Studio、无 AI Builder 即可跑通（`server/` 自研编排）  
-- [x] LLM **仅 DeepSeek**（无 Key 时启发式兜底，不引入其它模型）  
-- [x] 业务读写 **仅 Dataverse 语义存储**（当前：内存种子；Web API 后续轨）  
-- [x] 客户/商机读路径来自普通表种子（VT 替身）  
-- [x] Confirm 后可在 store/API 见到 Activity / Opportunity 状态流转  
+- [x] LLM 默认 DeepSeek（亦可 OpenAI / 智谱；无 Key 时启发式兜底）  
+- [x] 业务读写 **仅 Dataverse Web API**（启动即要求 `DATAVERSE_*`；无内存种子）  
+- [x] 客户/商机读路径来自 Dataverse 普通表（VT 替身）  
+- [x] Confirm 后可在 Dataverse / API 见到 Activity / Opportunity 状态流转  
 - [x] 每条 AI 回复含 `agent_name` / `sources` / `confidence`（无来源显式「无来源」）  
-- [x] 文本路径可演示；**橙麦 Voice-First**（Web Speech）；键盘为 fallback  
+- [x] 文本路径可演示；**橙麦 Voice-First**（讯飞或 Web Speech）；键盘为 fallback  
 - [x] 选做：订单/物流查询 · 任务中心 · 会话落库 · SyncFailed 模拟  
 - [x] Compose 合成（客户速览总述）· Manifest Pipeline · Prompt 分版 · golden fixtures（见 [19](19-agent-reply-ui-hardening.md)）  
+- [ ] 公网部署前设置 `API_ACCESS_TOKEN` + `CORS_ORIGINS`（本地可空）  
 
 ---
 
 ## 8. 一句话
 
-**现在只打穿：** 拜访录入 + 客户速览（+ 可选订单）· DeepSeek 自研编排 · **种子内存库为 Demo SoR**。  
-**现在不做：** Copilot / AI Builder / 真实 VT·SB·SAP / 真实 Dataverse Web API（另轨）/ Brief Me 与售后全量 / 生产 ALM 全套。
+**现在只打穿：** 拜访录入 + 客户速览（+ 可选订单）· 自研编排 · **Dataverse Web API 为唯一 SoR**。  
+**现在不做：** Copilot / AI Builder / 真实 VT·SB·SAP / Brief Me 与售后全量 / 生产 ALM 全套。

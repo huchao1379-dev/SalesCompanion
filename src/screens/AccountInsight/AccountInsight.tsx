@@ -1,5 +1,6 @@
 import './AccountInsight.css'
 import { useEffect, useId, useMemo, useState } from 'react'
+import { AddContactSheet } from '../../components/AddContactSheet'
 import { AgentLabel } from '../../components/AgentLabel'
 import { ContactCard } from '../../components/ContactCard'
 import {
@@ -14,6 +15,10 @@ import { EmptyState } from '../../components/EmptyState'
 import { ScreenHeader } from '../../components/ScreenHeader'
 import { SourceChips } from '../../components/SourceChips'
 import { SyncStatusBadge } from '../../components/SyncStatusBadge'
+import {
+  mergeAccountContacts,
+  type CreateAccountContactResult,
+} from '../../data/accountContacts'
 import {
   formatAsOf,
   formatProfileMoney,
@@ -94,7 +99,7 @@ export function AccountInsight({
   )
   const [feedbackFor, setFeedbackFor] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-  const [addContactConfirm, setAddContactConfirm] = useState(false)
+  const [addContactOpen, setAddContactOpen] = useState(false)
 
   async function reload() {
     if (!accountKey) {
@@ -149,10 +154,22 @@ export function AccountInsight({
     setToast(msg)
   }
 
-  function confirmAddContact() {
-    setAddContactConfirm(false)
-    // No write API yet — do not pretend success against CRM.
-    showToast('添加联系人接口尚未开通，未写入 CRM')
+  function handleContactAdded(result: CreateAccountContactResult) {
+    setView((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        contacts: mergeAccountContacts(
+          prev.contacts,
+          prev.header.accountId,
+          prev.header.accountRef,
+        ),
+      }
+    })
+    setTab('contacts')
+    showToast(result.message)
+    // Refresh from CRM when the write landed; local overlay still enriches dept/role/email.
+    if (result.origin === 'api') void reload()
   }
 
   if (loading && !view) {
@@ -318,7 +335,7 @@ export function AccountInsight({
         >
           <IconEye /> 查看商机
         </button>
-        <button type="button" className="btn btn--ghost" onClick={() => setAddContactConfirm(true)}>
+        <button type="button" className="btn btn--ghost" onClick={() => setAddContactOpen(true)}>
           <IconPlus /> 添加联系人
         </button>
       </div>
@@ -366,7 +383,7 @@ export function AccountInsight({
         {tab === 'contacts' ? (
           <ContactsPanel
             view={view}
-            onAdd={() => setAddContactConfirm(true)}
+            onAdd={() => setAddContactOpen(true)}
           />
         ) : null}
 
@@ -391,24 +408,14 @@ export function AccountInsight({
         ) : null}
       </div>
 
-      {addContactConfirm ? (
-        <div className="account-profile__confirm" role="dialog" aria-modal="true" aria-labelledby="add-contact-title">
-          <div className="account-profile__confirm-card">
-            <h3 id="add-contact-title">添加联系人</h3>
-            <p className="muted">
-              将打开联系人写入流程。当前环境尚未接通正式写入接口；确认后不会伪造同步成功。
-            </p>
-            <div className="account-profile__confirm-actions">
-              <button type="button" className="btn btn--ghost" onClick={() => setAddContactConfirm(false)}>
-                取消
-              </button>
-              <button type="button" className="btn btn--accent" onClick={confirmAddContact}>
-                确认继续
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <AddContactSheet
+        open={addContactOpen}
+        accountId={view.header.accountId}
+        accountRef={view.header.accountRef}
+        accountName={view.header.name}
+        onClose={() => setAddContactOpen(false)}
+        onAdded={handleContactAdded}
+      />
 
       {toast ? (
         <p className="account-profile__toast" role="status" aria-live="polite">
@@ -621,12 +628,13 @@ function ContactsPanel({
 }
 
 function ContactRow({ contact }: { contact: AccountProfileView['contacts'][number] }) {
+  const isLocalDraft = contact.id.startsWith('contact_')
   return (
     <li className="account-profile__contact-item">
       <ContactCard
         name={contact.name}
         title={contact.title}
-        badge={contact.isPrimary ? '主联系人' : undefined}
+        badge={contact.isPrimary ? '主联系人' : isLocalDraft ? '本地草稿' : undefined}
         primary={contact.isPrimary}
         details={[
           `${contact.department} · 角色 ${contact.role}`,

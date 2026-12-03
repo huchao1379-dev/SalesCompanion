@@ -107,6 +107,19 @@ export const config = {
   port: Number(process.env.PORT || 8787),
   /** Local demo: 127.0.0.1. Cloud (Azure etc.): 0.0.0.0 */
   host: (process.env.HOST || '127.0.0.1').trim() || '127.0.0.1',
+  /**
+   * Shared secret for /api (except /health). Empty = open (local demo only).
+   * Clients send Authorization: Bearer <token> or X-Api-Key.
+   */
+  apiAccessToken: process.env.API_ACCESS_TOKEN?.trim() || '',
+  /**
+   * Comma-separated browser origins. Empty = reflect request origin (dev-friendly).
+   * Example: https://make.powerapps.com,http://127.0.0.1:5174
+   */
+  corsOrigins: (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
   aiProvider,
   deepseekApiKey,
   deepseekBaseUrl,

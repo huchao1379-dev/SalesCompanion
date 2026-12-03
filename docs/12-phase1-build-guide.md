@@ -12,10 +12,10 @@
 | 活动录入 + 草稿 Confirm | ✅ `server` 编排 + Confirm→Synced；前端已接 `/api` |
 | 客户速览对话 | ✅ 场景 B |
 | 订单/物流（选做） | ✅ 场景 C + 种子 order/shipment |
-| Home 简化 KPI | ✅ `/api/metrics` + Dataverse 种子聚合 |
+| Home 简化 KPI | ✅ `/api/metrics` + Dataverse 聚合（无假数字） |
 | 任务中心 / 客户画像 | ✅ 选做已接通 API |
 | Brief Me | 已有 UI；**可不纳入验收** |
-| Dataverse 普通表（VT 替身） | ✅ 内存种子 `dataverse/seed`；真实环境按 13 建表 |
+| Dataverse 普通表（VT 替身） | ✅ **Web API 仓储**（按 13 建表；见 `dataverse/README.md`） |
 | 真实 VT / SB / Copilot / AI Builder | **明确不做** |
 
 ## 当前仓库基线

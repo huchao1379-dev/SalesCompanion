@@ -76,6 +76,7 @@ export function AddInsightTaskSheet({
 
   if (!open || !action || typeof document === 'undefined') return null
 
+  const host = document.querySelector('.app-shell') || document.body
   const fieldsLocked = !editing || saving
 
   function handleStartTimeChange(value: string) {
@@ -117,7 +118,7 @@ export function AddInsightTaskSheet({
   const previewLabel = `${formatDueDateLabel(dueDate)} ${formatTimeRange(startTime, endTime)}`
 
   return createPortal(
-    <div className="add-task-modal-root" role="presentation">
+    <div className="add-task-modal-root ui-overlay-root" role="presentation">
       <button
         type="button"
         className="add-task-modal__scrim"
@@ -127,11 +128,14 @@ export function AddInsightTaskSheet({
         }}
       />
       <div
-        className={`add-task-modal${saving ? ' is-saved' : ''}${editing ? ' is-editing' : ''}`}
+        className={`add-task-modal ui-sheet${saving ? ' is-saved' : ''}${editing ? ' is-editing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
       >
+        <div className="ui-sheet__grab" aria-hidden>
+          <span className="ui-sheet__handle" />
+        </div>
         <header className="add-task-modal__head">
           <div className="add-task-modal__copy">
             <p className="add-task-modal__eyebrow" id={titleId}>
@@ -334,7 +338,7 @@ export function AddInsightTaskSheet({
         </div>
       </div>
     </div>,
-    document.body,
+    host,
   )
 }
 

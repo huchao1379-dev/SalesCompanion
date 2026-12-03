@@ -6,7 +6,7 @@
   flex-direction: column;
   gap: var(--space-3);
   /* No top padding — ScreenHeader sits flush; horizontal pad only. */
-  padding: 0 var(--space-4) 1.5rem;
+  padding: 0 var(--page-pad-x) 1.5rem;
   background:
     radial-gradient(120% 70% at 0% -5%, color-mix(in srgb, var(--green-soft) 55%, transparent) 0%, transparent 42%),
     radial-gradient(90% 55% at 100% 0%, color-mix(in srgb, var(--blue-soft) 70%, transparent) 0%, transparent 45%),
@@ -21,7 +21,7 @@
 }
 
 .opp-screen > .screen-header {
-  margin: 0 calc(var(--space-4) * -1) 0;
+  margin: 0 calc(var(--page-pad-x) * -1) 0;
 }
 
 .opp-screen::-webkit-scrollbar {
@@ -61,16 +61,7 @@
 
 @media (max-width: 380px) {
   .opp-screen {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
     gap: 0.65rem;
-  }
-
-  .opp-screen > .screen-header {
-    margin-left: calc(var(--space-3) * -1);
-    margin-right: calc(var(--space-3) * -1);
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
   }
 
   .opp-screen__summary,

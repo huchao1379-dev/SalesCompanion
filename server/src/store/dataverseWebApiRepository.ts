@@ -462,6 +462,35 @@ export class DataverseWebApiRepository implements SalesRepository {
     return rows.map((r) => this.mapContact(r))
   }
 
+  async createContact(input: {
+    accountId: string
+    name: string
+    title?: string
+    phone?: string
+  }): Promise<ContactRecord> {
+    const name = clipDvText(input.name.trim())
+    if (!input.accountId || !name) {
+      throw new Error('accountId and name are required')
+    }
+    const body: Row = {
+      [this.c('name')]: name,
+    }
+    const title = input.title?.trim()
+    if (title) body[this.c('title')] = clipDvText(title)
+    const phone = input.phone?.trim()
+    if (phone) body[this.c('phone')] = clipDvText(phone, 50)
+    body[`${this.c('accountid')}@odata.bind`] = lookupBind(this.set('account'), input.accountId)
+    const row = await dataverseCreate<Row>(this.set('contact'), body)
+    const mapped = this.mapContact(row)
+    return {
+      ...mapped,
+      accountId: mapped.accountId || input.accountId,
+      name: mapped.name || name,
+      title: mapped.title || title || undefined,
+      phone: mapped.phone || phone || undefined,
+    }
+  }
+
   async getOpportunitiesForAccount(accountId: string): Promise<OpportunityRecord[]> {
     if (!accountId) return []
     const synced = syncStatusToChoice('Synced')

@@ -4,6 +4,7 @@
  */
 import type { AccountProfile, SourceRef, SyncStatus } from '../agents/types'
 import { api } from '../api/client'
+import { mergeAccountContacts } from './accountContacts'
 import { STAGE_LABEL, formatMoney, type VisitSentiment } from './pipeline'
 import { isOnline } from './offlineQueue'
 
@@ -623,7 +624,13 @@ export async function loadAccountProfile(refOrName: string): Promise<LoadAccount
     if (!res?.account) {
       return { view: null, error: 'not-found', offline: false }
     }
-    return { view: toViewFromApi(res), error: null, offline: false }
+    const view = toViewFromApi(res)
+    view.contacts = mergeAccountContacts(
+      view.contacts,
+      view.header.accountId,
+      view.header.accountRef,
+    )
+    return { view, error: null, offline: false }
   } catch (err) {
     const msg = err instanceof Error ? err.message : ''
     if (/403|forbidden/i.test(msg)) {

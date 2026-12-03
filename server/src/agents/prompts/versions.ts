@@ -10,10 +10,10 @@ export const PROMPT_VERSIONS = {
   accountProfile: 'accountProfile@v2',
   orderQuery: 'orderQuery@v2',
   workSummary: 'workSummary@v2',
-  activityInsight: 'activityInsight@v1',
-  opportunityInsight: 'opportunityInsight@v1',
+  activityInsight: 'activityInsight@v2',
+  opportunityInsight: 'opportunityInsight@v2',
   generalAssist: 'generalAssist@v2',
-  compose: 'compose@v1',
+  compose: 'compose@v2',
   planner: 'planner@v2',
 } as const
 

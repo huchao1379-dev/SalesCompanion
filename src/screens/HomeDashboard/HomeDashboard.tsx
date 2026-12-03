@@ -33,9 +33,6 @@ import { computeHomeMetrics, fetchHomeMetrics, type HomeMetrics } from '../../da
 import { useTheme } from '../../theme/ThemeContext'
 import './HomeDashboard.css'
 
-/** Mock unread message count for the header badge (no navigation yet). */
-const MOCK_MESSAGE_COUNT = 3
-
 type Props = {
   dimmed?: boolean
   onOpenBrief: () => void
@@ -113,7 +110,8 @@ export function HomeDashboard({
   const [selectedDay, setSelectedDay] = useState(() => new Date().getDate())
   const [agendaOpen, setAgendaOpen] = useState(true)
   const [insightTasksTick, setInsightTasksTick] = useState(0)
-  const messageCount = MOCK_MESSAGE_COUNT
+  /** Badge = open drafts + pending sync (actionable CRM items), not a fake inbox. */
+  const messageCount = metrics.openDrafts + metrics.pendingSync
   const messageBadge = messageCount > 99 ? '99+' : String(messageCount)
 
   useEffect(() => {
@@ -199,18 +197,20 @@ export function HomeDashboard({
     }))
   }, [events])
 
-  const quarterlyWon = 500
-  const quarterlyTarget = 750
-  const quarterlyPct = Math.round((quarterlyWon / quarterlyTarget) * 100)
-
-  const coverageTouched = Math.min(5, Math.max(0, metrics.todayVisits || 5))
-  const coverageTotal = 5
+  // shortcut: no SAP revenue SoR yet — surface draft adoption as the first KPI ring
+  const quarterlyPct = metrics.draftAdoptionPct
+  const coverageTouched = Math.max(0, metrics.todayVisits)
+  const coverageTotal = Math.max(coverageTouched, 5)
   const coveragePct = Math.round((coverageTouched / coverageTotal) * 100)
-
-  const momentumUp = 65
-  const momentumDown = 15
-  const momentumPct = Math.round((momentumUp / momentumDown) * 100)
-  const overdue = Math.max(metrics.openDrafts + metrics.pendingSync, metrics.riskOpportunities, 3)
+  const momentumUp = Math.max(0, metrics.openDrafts)
+  const momentumDown = Math.max(0, metrics.riskOpportunities)
+  const momentumPct =
+    momentumDown === 0
+      ? momentumUp > 0
+        ? 100
+        : 0
+      : Math.min(100, Math.round((momentumUp / momentumDown) * 100))
+  const overdue = metrics.openDrafts + metrics.pendingSync + metrics.riskOpportunities
 
   return (
     <section className={`dash${dimmed ? ' is-dimmed' : ''}`}>
@@ -244,24 +244,24 @@ export function HomeDashboard({
             <ProgressRing value={quarterlyPct} size={52} stroke={6} />
             <span className="status-pill status-pill--active">进行中</span>
           </div>
-          <p className="metric-card__title">季度业绩</p>
-          <p className="metric-card__value">${quarterlyWon}K</p>
+          <p className="metric-card__title">草稿采纳</p>
+          <p className="metric-card__value">{quarterlyPct}%</p>
           <p className="metric-card__meta metric-card__meta--row">
-            <span>目标</span>
-            <span>${quarterlyTarget}K</span>
+            <span>开放草稿</span>
+            <span>{metrics.openDrafts}</span>
           </p>
           <p className="metric-card__meta metric-card__meta--row">
-            <span>已赢/总数</span>
-            <span>3/10</span>
+            <span>待同步</span>
+            <span>{metrics.pendingSync}</span>
           </p>
         </article>
 
         <article className="metric-card" role="listitem">
           <div className="metric-card__head">
             <ProgressRing value={coveragePct} size={52} stroke={6} />
-            <span className="status-pill status-pill--strong">良好</span>
+            <span className="status-pill status-pill--strong">今日</span>
           </div>
-          <p className="metric-card__title">客户覆盖</p>
+          <p className="metric-card__title">今日拜访</p>
           <p className="metric-card__value">
             {coverageTouched}/{coverageTotal}
           </p>
@@ -270,11 +270,13 @@ export function HomeDashboard({
         <article className="metric-card" role="listitem">
           <div className="metric-card__head">
             <ProgressRing value={momentumPct} size={52} stroke={6} />
-            <span className="status-pill status-pill--hot">活跃</span>
+            <span className="status-pill status-pill--hot">关注</span>
           </div>
-          <p className="metric-card__title">本周动能</p>
-          <p className="metric-card__value">
-            {momentumUp}/{momentumDown}
+          <p className="metric-card__title">风险商机</p>
+          <p className="metric-card__value">{momentumDown}</p>
+          <p className="metric-card__meta metric-card__meta--row">
+            <span>开放草稿</span>
+            <span>{momentumUp}</span>
           </p>
         </article>
       </div>

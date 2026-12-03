@@ -42,7 +42,8 @@
 | 16 | [Agent 接入评审与达标计划](16-agent-integration-review-and-plan.md) | Agent 接入现状 / 提示词优化 / 实施计划 | 参考 |
 | 17 | [P0 整改实施记录](17-p0-implementation-notes.md) | P0 契约 / 督导 / 幂等 / UI | **已完成** |
 | 18 | [对话页 UI 迭代记录](18-ui-iteration.md) | 今日播报入口 / 输入框 / ContactCard | 参考 |
-| **19** | [**Agent/回复/UI 硬化**](19-agent-reply-ui-hardening.md) | Compose · Manifest · Prompt 分版 · 橙麦 | **本轮** |
+| **19** | [**Agent/回复/UI 硬化**](19-agent-reply-ui-hardening.md) | Compose · Manifest · Prompt 分版 · 橙麦 | 参考 |
+| **20** | [**试点硬化计划**](20-pilot-hardening-plan.md) | W1–W4 文档/鉴权/首页/CI | **本轮** |
 
 ## 按角色阅读路径
 
@@ -72,8 +73,8 @@
 | --- | --- |
 | React 移动 UI（五屏 + 橙麦 Voice-First） | [05](05-ui-screens.md) · [19](19-agent-reply-ui-hardening.md) · [15](15-demo-scope-matrix.md) |
 | DeepSeek 自研 Orchestrator + Compose + Manifest | [03](03-agent-architecture.md) · [19](19-agent-reply-ui-hardening.md) |
-| Demo SoR = 种子内存库 | [15](15-demo-scope-matrix.md)；真实 Web API 后续轨 |
-| Dataverse 建表规格 | [13](13-dataverse-table-spec.md)（联调另轨） |
+| Demo SoR = **Dataverse Web API**（内存种子已移除） | [15](15-demo-scope-matrix.md) · [dataverse/README.md](../dataverse/README.md) |
+| Dataverse 建表规格 | [13](13-dataverse-table-spec.md) |
 | 生产 VT/SB/Copilot 文档 | 保留作接轨；**当前不做** |
 
 ## 提案原文

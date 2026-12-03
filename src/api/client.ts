@@ -1,7 +1,15 @@
 import type { DraftPayload, WorkflowRun } from '../agents/types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') || '/api'
+/** Optional shared secret; must match server API_ACCESS_TOKEN when that is set. */
+const API_ACCESS_TOKEN =
+  (import.meta.env.VITE_API_ACCESS_TOKEN as string | undefined)?.trim() || ''
 const CAPABILITY_CACHE_MS = 60_000
+
+function authHeaders(): Record<string, string> {
+  if (!API_ACCESS_TOKEN) return {}
+  return { Authorization: `Bearer ${API_ACCESS_TOKEN}` }
+}
 
 export type LlmModelOption = {
   id: string
@@ -168,8 +176,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
       ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+        ...(init?.headers || {}),
+      },
     })
   } catch (err) {
     if (isAbortError(err) || init?.signal?.aborted) {
@@ -324,9 +336,12 @@ export const api = {
     }).catch(() => undefined),
   speechIatHttpEventsUrl: (sessionId: string) => {
     const path = `/speech/iat/session/${encodeURIComponent(sessionId)}/events`
-    if (/^https?:\/\//i.test(API_BASE)) return `${API_BASE}${path}`
-    if (typeof window === 'undefined') return `${API_BASE}${path}`
-    return `${window.location.origin}${API_BASE}${path}`
+    const withAuth = API_ACCESS_TOKEN
+      ? `${path}?access_token=${encodeURIComponent(API_ACCESS_TOKEN)}`
+      : path
+    if (/^https?:\/\//i.test(API_BASE)) return `${API_BASE}${withAuth}`
+    if (typeof window === 'undefined') return `${API_BASE}${withAuth}`
+    return `${window.location.origin}${API_BASE}${withAuth}`
   },
   /** 讯飞在线语音合成 → MP3 base64（每日播报 / Copilot 自动朗读）。 */
   speechTts: async (
@@ -463,6 +478,17 @@ export const api = {
     }>('/metrics'),
   accounts: () => request<{ accounts: unknown[] }>('/accounts'),
   account: (id: string) => request(`/accounts/${encodeURIComponent(id)}`),
+  createAccountContact: (
+    accountId: string,
+    body: { name: string; title?: string; phone?: string },
+  ) =>
+    request<{
+      contact: { id: string; accountId: string; name: string; title?: string; phone?: string }
+      meta?: { note?: string; dataSource?: string }
+    }>(`/accounts/${encodeURIComponent(accountId)}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   opportunities: () =>
     request<{
       opportunities: unknown[]

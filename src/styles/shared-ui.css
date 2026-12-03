@@ -55,7 +55,10 @@
   justify-content: center;
   gap: 0.35rem;
   -webkit-tap-highlight-color: transparent;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    transform 0.1s var(--ease-out);
 }
 
 .btn:disabled {
@@ -107,8 +110,9 @@
 .chip-btn {
   cursor: pointer;
   text-align: left;
-  min-height: 36px;
+  min-height: var(--control-size-sm);
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .chip-btn.is-active,
@@ -141,18 +145,18 @@
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    transform 0.1s ease,
-    box-shadow 0.15s ease;
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform 0.1s var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .ui-icon-btn--sm {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: var(--control-size-sm);
+  height: var(--control-size-sm);
+  min-width: var(--control-size-sm);
+  min-height: var(--control-size-sm);
 }
 
 .ui-icon-btn--md,
@@ -171,12 +175,6 @@
 .ui-icon-btn.is-squared,
 .ui-icon-btn--squared {
   border-radius: var(--radius-sm);
-}
-
-.ui-icon-btn:hover,
-.icon-btn:hover {
-  background: var(--surface-solid);
-  color: var(--text);
 }
 
 .ui-icon-btn:active,
@@ -359,22 +357,132 @@
   justify-content: flex-start;
 }
 
+/* ── Bottom sheet / overlay shell (portal into .app-shell) ─ */
+
+.ui-overlay-root {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.ui-overlay-root > * {
+  pointer-events: auto;
+}
+
+.ui-sheet {
+  position: relative;
+  width: 100%;
+  max-height: min(90dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--page-pad-x) var(--sheet-pad-bottom);
+  background: color-mix(in srgb, var(--surface-solid) 97%, transparent);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  box-shadow: var(--shadow-sheet);
+  overscroll-behavior: contain;
+  animation: ui-sheet-up var(--duration) var(--ease-out);
+}
+
+.ui-sheet__footer {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 0.55rem;
+  flex-shrink: 0;
+  padding-top: 0.1rem;
+}
+
+.ui-sheet__footer .btn {
+  min-height: var(--touch-min);
+  border-radius: 12px;
+}
+
+.ui-toast {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 6;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--surface-solid);
+  font-size: 0.82rem;
+  font-weight: 650;
+  box-shadow: var(--shadow-soft);
+}
+
+.ui-sheet__grab {
+  display: flex;
+  justify-content: center;
+  padding: 0.65rem 0 0.1rem;
+  flex-shrink: 0;
+}
+
+.ui-sheet__handle {
+  width: 42px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+@keyframes ui-sheet-up {
+  from {
+    transform: translateY(22%);
+    opacity: 0.75;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-sheet {
+    animation: none !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .ui-sheet {
+    max-height: min(94dvh, 720px);
+    gap: var(--space-2);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .ui-sheet {
+    max-height: min(96dvh, 100%);
+  }
+
+  .ui-sheet__grab {
+    padding-top: 0.4rem;
+  }
+}
+
 /* ── Responsive helpers ────────────────────────────── */
 
 @media (max-width: 380px) {
-  :root {
-    --space-4: 0.85rem;
-    --space-5: 1.05rem;
-    --control-size: 40px;
-  }
-
   .btn {
     padding: 0.55rem 0.9rem;
     font-size: 0.92rem;
   }
 
   .ui-empty {
-    padding: var(--space-5) var(--space-3);
+    padding: var(--space-5) var(--page-pad-x);
+  }
+
+  .metric-chip,
+  .chip-btn,
+  .ui-pill {
+    padding: 0.26rem 0.58rem;
+    font-size: 0.74rem;
   }
 }
 
@@ -385,5 +493,24 @@
 
   .ui-empty {
     padding: var(--space-3);
+  }
+
+  .btn {
+    min-height: 40px;
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+  }
+}
+
+/* Prefer :active feedback on touch; keep hover for fine pointers only */
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover {
+    border-color: var(--line-strong);
+  }
+
+  .ui-icon-btn:hover,
+  .icon-btn:hover {
+    background: var(--surface-solid);
+    color: var(--text);
   }
 }

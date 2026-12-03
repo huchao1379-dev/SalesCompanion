@@ -44,14 +44,147 @@ const MIME_BY_EXT: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   bmp: 'image/bmp',
+  heic: 'image/heic',
+  heif: 'image/heif',
 }
 
-/** Prefer File.type; fall back to extension (Windows often leaves type empty). */
+/** Prefer File.type; fall back to extension (Windows / some phones leave type empty). */
 export function guessAttachmentMime(file: File): string {
   const typed = (file.type || '').trim().toLowerCase()
   if (typed && typed !== 'application/octet-stream') return typed
   const ext = /\.([a-z0-9]+)$/i.exec(file.name.trim())?.[1]?.toLowerCase() || ''
   return MIME_BY_EXT[ext] || typed || 'application/octet-stream'
+}
+
+/** Camera / album picks on phones often omit a reliable type — treat as image when name or MIME says so. */
+export function isImageAttachment(file: File, mime = guessAttachmentMime(file)): boolean {
+  if (mime.startsWith('image/')) return true
+  const name = (file.name || '').toLowerCase()
+  return /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(name)
+}
+
+/** Full data: URL for <img> preview — avoids blob: CSP blocks on mobile / Power Apps. */
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || '')
+      if (result.startsWith('data:')) resolve(result)
+      else reject(new Error('invalid data url'))
+    }
+    reader.onerror = () => reject(reader.error || new Error('read failed'))
+    reader.readAsDataURL(file)
+  })
+}
+
+type CompressOpts = { maxEdge?: number; quality?: number; maxChars?: number }
+
+function dataUrlToBase64(dataUrl: string) {
+  const comma = dataUrl.indexOf(',')
+  return comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
+}
+
+function drawToJpegDataUrl(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  maxEdge: number,
+  quality: number,
+): string | null {
+  const scale = Math.min(1, maxEdge / Math.max(width, height))
+  const w = Math.max(1, Math.round(width * scale))
+  const h = Math.max(1, Math.round(height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.drawImage(source, 0, 0, w, h)
+  try {
+    return canvas.toDataURL('image/jpeg', quality)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Re-encode phone photos to JPEG (handles HEIC via createImageBitmap on iOS).
+ * Keeps payloads small enough for mobile networks + vision APIs.
+ */
+export async function compressImageToJpegDataUrl(
+  file: File,
+  opts: CompressOpts = {},
+): Promise<string | null> {
+  const maxEdge = opts.maxEdge ?? 1280
+  const quality = opts.quality ?? 0.78
+  const maxChars = opts.maxChars ?? 320_000
+
+  const fitMaxChars = async (dataUrl: string): Promise<string | null> => {
+    if (dataUrl.length <= maxChars) return dataUrl
+    const steps: Array<{ edge: number; quality: number }> = [
+      { edge: Math.min(900, maxEdge), quality: 0.65 },
+      { edge: 720, quality: 0.55 },
+      { edge: 540, quality: 0.45 },
+    ]
+    return new Promise<string | null>((resolve) => {
+      const img = new Image()
+      img.onload = () => {
+        for (const step of steps) {
+          const tighter = drawToJpegDataUrl(img, img.width, img.height, step.edge, step.quality)
+          if (tighter && tighter.length <= maxChars) {
+            resolve(tighter)
+            return
+          }
+        }
+        resolve(null)
+      }
+      img.onerror = () => resolve(null)
+      img.src = dataUrl
+    })
+  }
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file)
+      const drawn = drawToJpegDataUrl(bitmap, bitmap.width, bitmap.height, maxEdge, quality)
+      bitmap.close()
+      if (drawn) return fitMaxChars(drawn)
+    } catch {
+      /* HEIC on some Androids / older WebViews — fall through */
+    }
+  }
+
+  try {
+    const raw = await fileToDataUrl(file)
+    const drawn = await new Promise<string | null>((resolve) => {
+      const img = new Image()
+      img.onload = () => {
+        resolve(drawToJpegDataUrl(img, img.width, img.height, maxEdge, quality))
+      }
+      img.onerror = () => resolve(null)
+      img.src = raw
+    })
+    if (drawn) return fitMaxChars(drawn)
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
+/** Bubble / dock thumb — small enough to survive conversation switches in localStorage. */
+export async function fileToPreviewDataUrl(file: File): Promise<string> {
+  const compressed = await compressImageToJpegDataUrl(file, {
+    maxEdge: 960,
+    quality: 0.72,
+    maxChars: 300_000,
+  })
+  if (compressed) return compressed
+  // Last resort: raw data URL (may be stripped on persist).
+  return fileToDataUrl(file)
+}
+
+export function revokeAttachmentPreview(url: string | undefined) {
+  if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
 }
 /** Fallback display only when envelope lacks agent_name — never mask a real agent. */
 export const BOT_NAME = '销售智能体'
@@ -200,18 +333,40 @@ function fileToBase64(file: File): Promise<string> {
   })
 }
 
+function jpegUploadName(name: string) {
+  const base = (name || '图片').replace(/\.[a-z0-9]+$/i, '').trim() || '图片'
+  return `${base}.jpg`
+}
+
 export async function toOrchestratorAttachments(
   list: PendingAttachment[],
 ): Promise<OrchestratorAttachment[]> {
   const out: OrchestratorAttachment[] = []
   for (const item of list) {
     try {
-      const mimeType =
+      const rawMime =
         guessAttachmentMime(item.file) ||
         (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream')
+      if (item.kind === 'image' || rawMime.startsWith('image/')) {
+        // Mobile originals (HEIC / 3–8MB JPEG) fail vision + first-send timeouts —
+        // always re-encode before upload.
+        const jpegDataUrl = await compressImageToJpegDataUrl(item.file, {
+          maxEdge: 1600,
+          quality: 0.82,
+          maxChars: 1_200_000,
+        })
+        if (jpegDataUrl) {
+          out.push({
+            name: jpegUploadName(item.name),
+            mimeType: 'image/jpeg',
+            dataBase64: dataUrlToBase64(jpegDataUrl),
+          })
+          continue
+        }
+      }
       out.push({
         name: item.name,
-        mimeType,
+        mimeType: rawMime,
         dataBase64: await fileToBase64(item.file),
       })
     } catch {
@@ -221,30 +376,38 @@ export async function toOrchestratorAttachments(
   return out
 }
 
-/** Build bubble previews; reuse API payloads so images are not read twice. */
+/** Build bubble previews — always prefer the small thumb so switches keep images. */
 export function toMessageAttachmentPreviews(
   pending: PendingAttachment[],
   payload: OrchestratorAttachment[],
 ): MessageAttachmentPreview[] {
   const unused = [...payload]
-  return pending.map((item) => {
-    const idx = unused.findIndex((p) => p.name === item.name)
-    const hit = idx >= 0 ? unused.splice(idx, 1)[0] : undefined
+  return pending.map((item, index) => {
+    let hitIdx = unused.findIndex((p) => p.name === item.name || p.name === jpegUploadName(item.name))
+    if (hitIdx < 0 && unused.length === pending.length) hitIdx = index
+    if (hitIdx < 0 && unused.length === 1 && pending.length === 1) hitIdx = 0
+    const hit = hitIdx >= 0 ? unused.splice(hitIdx, 1)[0] : undefined
     const mimeType =
       hit?.mimeType ||
       guessAttachmentMime(item.file) ||
       (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream')
     const kind: 'image' | 'file' =
       item.kind === 'image' || mimeType.startsWith('image/') ? 'image' : 'file'
+    // Never put full upload payload into previewUrl — it gets stripped on persist
+    // and conversation switches then show only the file name.
+    const previewUrl =
+      kind === 'image'
+        ? item.previewUrl ||
+          (hit?.dataBase64 && hit.dataBase64.length < 300_000
+            ? `data:${mimeType};base64,${hit.dataBase64}`
+            : undefined)
+        : undefined
     return {
       name: item.name,
       kind,
       mimeType,
       sizeLabel: item.sizeLabel,
-      previewUrl:
-        kind === 'image' && hit?.dataBase64
-          ? `data:${mimeType};base64,${hit.dataBase64}`
-          : undefined,
+      previewUrl,
     }
   })
 }

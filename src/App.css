@@ -35,6 +35,13 @@
   --brand-teal-ink: #0f766e;
   --dash-top-bg: #e8ecf2;
   --selection: color-mix(in srgb, var(--brand-teal) 28%, white);
+  --caret: var(--brand-teal-ink);
+  --scrim: rgba(17, 24, 39, 0.28);
+  --scrim-strong: rgba(17, 24, 39, 0.45);
+  /* Soft fills for icon wells / send chips — themeable, avoid raw rgba(17,24,39,…) */
+  --fill-soft: color-mix(in srgb, var(--text) 6%, transparent);
+  --fill-soft-strong: color-mix(in srgb, var(--text) 10%, transparent);
+  --placeholder: color-mix(in srgb, var(--muted) 92%, var(--text));
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -44,11 +51,25 @@
   --space-6: 1.5rem;
   --space-8: 2rem;
 
+  /* Horizontal page rhythm — screens inherit via .app-shell__main / sticky headers */
+  --page-pad-x: 1.25rem;
+  --page-pad-x-tight: 0.85rem;
+  --page-pad-x-narrow: 0.75rem;
+
   --radius-sm: 12px;
+  --radius-field: 12px;
   --radius: 20px;
   --radius-lg: 28px;
   --radius-xl: 32px;
   --phone-max: 430px;
+  --chat-bg: #f3f5f8;
+  /* Breakpoint mirrors (media queries still use literals; tokens document intent) */
+  --bp-narrow: 380px;
+  --bp-phone: 640px;
+  --bp-desktop-mock: 768px;
+  --blur-soft: blur(12px);
+  --blur-strong: blur(22px);
+
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -58,14 +79,19 @@
   --dock-bottom-inset: max(var(--safe-bottom), var(--browser-bottom));
   /* Base dock padding under controls; platform overrides below */
   --dock-pad-bottom: 0.7rem;
+  --sheet-pad-bottom: calc(var(--dock-pad-bottom) + var(--dock-bottom-inset));
   --tab-h: 118px;
   /* Touch / control geometry — keep ≥44px hit area on phones */
   --touch-min: 44px;
   --control-size: 40px;
   --control-size-lg: 44px;
+  --control-size-sm: 36px;
   --shadow-soft: 0 10px 30px rgba(15, 23, 42, 0.08);
   --shadow-sheet: 0 -8px 40px rgba(15, 23, 42, 0.16);
   --blur: blur(18px);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 0.15s;
+  --duration: 0.24s;
 
   font-family: "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--text);
@@ -77,6 +103,7 @@
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   color-scheme: light;
+  caret-color: var(--caret);
 }
 
 :root[data-theme='dark'] {
@@ -96,9 +123,16 @@
   --blue-soft: #1a2740;
   --warn-soft: rgba(245, 200, 76, 0.22);
   --dash-top-bg: #1a2028;
+  --chat-bg: #1a2028;
   --brand-teal: #2dd4bf;
   --brand-teal-ink: #5eead4;
   --selection: color-mix(in srgb, var(--brand-teal) 35%, #1a2028);
+  --caret: var(--brand-teal);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim-strong: rgba(0, 0, 0, 0.65);
+  --fill-soft: color-mix(in srgb, #fff 8%, transparent);
+  --fill-soft-strong: color-mix(in srgb, #fff 12%, transparent);
+  --placeholder: color-mix(in srgb, var(--muted) 88%, var(--text));
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.35);
   --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.45);
 }
@@ -156,6 +190,66 @@ select {
   font-size: 16px;
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+a {
+  text-underline-offset: 0.16em;
+}
+
+/* Shared form field surface used by sheets / compose / account forms */
+.ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  min-width: 0;
+}
+
+.ui-field > span {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.ui-field input,
+.ui-field textarea,
+.ui-field select {
+  width: 100%;
+  min-height: var(--touch-min);
+  border-radius: var(--radius-field);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-solid);
+  color: var(--text);
+  padding: 0.55rem 0.75rem;
+  font-size: 16px;
+}
+
+.ui-field textarea {
+  min-height: 5.5rem;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.ui-field input:focus,
+.ui-field input:focus-visible,
+.ui-field textarea:focus,
+.ui-field textarea:focus-visible,
+.ui-field select:focus,
+.ui-field select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand-teal) 45%, transparent);
+  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--brand-teal) 40%, var(--line));
+}
+
+.ui-field input:disabled,
+.ui-field textarea:disabled,
+.ui-field select:disabled {
+  opacity: 0.65;
+}
+
 button,
 a,
 [role='button'] {
@@ -166,7 +260,8 @@ a,
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible {
+select:focus-visible,
+[role='button']:focus-visible {
   outline: 2px solid var(--brand-teal, var(--green));
   outline-offset: 2px;
 }
@@ -183,6 +278,11 @@ p {
   margin: 0;
 }
 
+img,
+svg {
+  max-width: 100%;
+}
+
 .muted {
   color: var(--muted);
   font-size: 0.9rem;
@@ -196,6 +296,20 @@ p {
   cursor: pointer;
   font-weight: 600;
   font-size: 0.88rem;
+  min-height: var(--touch-min);
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ── Phone shell ───────────────────────────────────── */
@@ -209,6 +323,8 @@ p {
   min-height: 100dvh;
   margin: 0;
   position: relative;
+  /* Contain absolute sheets / overlays inside the phone frame (desktop mock too). */
+  isolation: isolate;
   overflow: hidden;
   background:
     radial-gradient(120% 80% at 10% -10%, color-mix(in srgb, var(--surface-solid) 80%, transparent) 0%, transparent 45%),
@@ -247,7 +363,7 @@ p {
 }
 
 .app-shell__top {
-  padding: var(--space-4) var(--space-5) 0;
+  padding: var(--space-4) var(--page-pad-x) 0;
 }
 
 .app-shell__main {
@@ -255,8 +371,11 @@ p {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-4) var(--space-5) var(--space-6);
+  padding: var(--space-4) var(--page-pad-x) var(--space-6);
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent;
 }
 
 .app-shell__main--flush {
@@ -287,11 +406,24 @@ p {
   padding-bottom: 0;
 }
 
-/* Narrow phones (SE / small Android) */
+/* Compact phones */
+@media (max-width: 430px) {
+  :root {
+    --page-pad-x: 1rem;
+    --font-size-body: 15px;
+  }
+}
+
+/* Narrow phones (SE / small Android) — must follow 430 so it wins */
 @media (max-width: 380px) {
-  .app-shell__main {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+  :root {
+    --page-pad-x: var(--page-pad-x-narrow);
+    --page-pad-x-tight: 0.65rem;
+    --space-4: 0.85rem;
+    --space-5: 1.05rem;
+    --control-size: 40px;
+    --radius: 16px;
+    --radius-lg: 22px;
   }
 
   .app-shell.has-dock {
@@ -305,9 +437,22 @@ p {
     --tab-h: 88px;
   }
 
+  .app-shell.has-dock--compact {
+    --tab-h: 64px;
+  }
+
   .app-shell__main {
     padding-top: var(--space-2);
     padding-bottom: var(--space-3);
+  }
+}
+
+/* Coarse pointers: keep primary controls ≥44px without hover sticky states */
+@media (pointer: coarse) {
+  :root {
+    --touch-min: 44px;
+    --control-size: 44px;
+    --control-size-lg: 48px;
   }
 }
 

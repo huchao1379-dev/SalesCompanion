@@ -40,6 +40,13 @@ export interface SalesRepository {
   searchAccounts(query: string): Promise<AccountRecord[]>
   getAccount(idOrKey: string): Promise<AccountRecord | undefined>
   getContactsForAccount(accountId: string): Promise<ContactRecord[]>
+  /** Create a CRM contact under an account. */
+  createContact(input: {
+    accountId: string
+    name: string
+    title?: string
+    phone?: string
+  }): Promise<ContactRecord>
   getOpportunitiesForAccount(accountId: string): Promise<OpportunityRecord[]>
   findMatchingOpportunity(accountId: string, productHint?: string): Promise<OpportunityRecord | undefined>
   getOrdersForAccount(accountId: string): Promise<OrderRecord[]>

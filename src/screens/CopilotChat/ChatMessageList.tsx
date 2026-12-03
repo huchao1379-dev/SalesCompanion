@@ -263,16 +263,19 @@ export function ChatMessageList({
                       <div className="chat-bubble__attachments" aria-label="附件">
                         {m.attachments.map((att, idx) =>
                           att.kind === 'image' && att.previewUrl ? (
-                            <a
+                            // Avoid <a href="data:..."> — mobile Safari often refuses huge data: hrefs.
+                            <figure
                               key={`${att.name}-${idx}`}
                               className="chat-bubble__attach-image"
-                              href={att.previewUrl}
-                              target="_blank"
-                              rel="noreferrer"
                               title={att.name}
                             >
-                              <img src={att.previewUrl} alt={att.name} />
-                            </a>
+                              <img
+                                src={att.previewUrl}
+                                alt={att.name}
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            </figure>
                           ) : (
                             <span
                               key={`${att.name}-${idx}`}

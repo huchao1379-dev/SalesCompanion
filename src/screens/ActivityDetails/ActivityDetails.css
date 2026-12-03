@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: var(--space-3);
   /* No top padding — header sits flush under the status bar / shell */
-  padding: 0 var(--space-4) calc(7.25rem + var(--dock-bottom-inset));
+  padding: 0 var(--page-pad-x) calc(7.25rem + var(--dock-bottom-inset));
   background:
     radial-gradient(110% 60% at 100% 0%, color-mix(in srgb, var(--blue-soft) 70%, transparent) 0%, transparent 45%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg-soft) 88%, #dfe8f3) 0%, var(--bg) 100%);
@@ -32,7 +32,7 @@
   position: sticky;
   top: 0;
   z-index: 8;
-  margin: 0 calc(var(--space-4) * -1) 0.1rem;
+  margin: 0 calc(var(--page-pad-x) * -1) 0.1rem;
 }
 
 .activity-detail__hero,
@@ -621,6 +621,42 @@
   .activity-detail__ai-actions .ui-icon-btn {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .activity-detail {
+    gap: 0.65rem;
+    padding-bottom: calc(6.75rem + var(--dock-bottom-inset));
+  }
+
+  .activity-detail__hero,
+  .activity-detail__ai,
+  .activity-detail__card {
+    border-radius: var(--radius-sm);
+    padding: 0.85rem;
+  }
+
+  .activity-detail__badge-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .activity-detail__hero-main {
+    gap: 0.55rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .activity-detail {
+    gap: 0.5rem;
+    padding-bottom: calc(5.5rem + var(--dock-bottom-inset));
+  }
+
+  .activity-detail__hero,
+  .activity-detail__card {
+    padding: 0.7rem;
   }
 }
 

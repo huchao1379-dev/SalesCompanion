@@ -210,12 +210,21 @@ function ModelIdentityCard({
 
   useEffect(() => {
     if (!menuOpen) return
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node | null
-      if (target && !switcherRef.current?.contains(target)) setMenuOpen(false)
+      if (!target) return
+      const el = target as Element
+      const inMenu =
+        typeof el.closest === 'function' &&
+        Boolean(el.closest('.model-switcher__menu, .model-switcher__portal'))
+      if (!switcherRef.current?.contains(target) && !inMenu) setMenuOpen(false)
     }
     document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
+    document.addEventListener('touchstart', onPointerDown, { passive: true })
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('touchstart', onPointerDown)
+    }
   }, [menuOpen])
   const displayName =
     metricValue(ui.metrics, '显示名') ||

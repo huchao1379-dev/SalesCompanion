@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from 'react'
+import { useState, type KeyboardEvent, type RefObject } from 'react'
 import {
   IconChevronRight,
   IconKeyboard,
@@ -14,6 +14,25 @@ import {
   QUICK_CHIPS,
   type PendingAttachment,
 } from './chatHelpers'
+
+function AttachmentThumb({ url, name }: { url?: string; name: string }) {
+  const [failed, setFailed] = useState(!url)
+  if (failed || !url) {
+    return (
+      <span className="chat-dock__file-thumb is-fallback" aria-hidden>
+        图
+      </span>
+    )
+  }
+  return (
+    <img
+      className="chat-dock__file-thumb"
+      src={url}
+      alt={name}
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 type Props = {
   isEmpty: boolean
@@ -128,9 +147,12 @@ export function ChatDock({
       {attachments.length > 0 ? (
         <div className="chat-dock__files" aria-label="待发送附件">
           {attachments.map((a) => (
-            <span key={a.id} className="chat-dock__file">
-              {a.previewUrl ? (
-                <img className="chat-dock__file-thumb" src={a.previewUrl} alt="" />
+            <span
+              key={a.id}
+              className={`chat-dock__file${a.kind === 'image' ? ' is-image' : ''}`}
+            >
+              {a.kind === 'image' ? (
+                <AttachmentThumb url={a.previewUrl} name={a.name} />
               ) : null}
               <span className="chat-dock__file-name" title={`${a.name} · ${a.sizeLabel}`}>
                 {a.name}

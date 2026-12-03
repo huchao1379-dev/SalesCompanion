@@ -2,10 +2,11 @@
 /* ── Opportunity detail ────────────────────────────── */
 
 .opp-detail {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding: 0 var(--space-4) 0;
+  padding: 0 var(--page-pad-x) 0;
   background:
     radial-gradient(110% 60% at 100% 0%, color-mix(in srgb, var(--blue-soft) 70%, transparent) 0%, transparent 45%),
     linear-gradient(180deg, color-mix(in srgb, var(--bg-soft) 88%, #dfe8f3) 0%, var(--bg) 100%);
@@ -640,9 +641,9 @@
   position: sticky;
   bottom: 0;
   z-index: 10;
-  margin: 0 calc(var(--space-4) * -1);
+  margin: 0 calc(var(--page-pad-x) * -1);
   /* dock-bottom-inset = max(safe-area, iOS Safari/browser toolbar) */
-  padding: 0.65rem var(--space-4) calc(var(--dock-pad-bottom, 0.65rem) + var(--dock-bottom-inset));
+  padding: 0.65rem var(--page-pad-x) var(--sheet-pad-bottom);
   background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
   backdrop-filter: var(--blur);
   border-top: 1px solid var(--line);
@@ -695,30 +696,37 @@
 }
 
 .opp-detail__confirm {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 50;
-  background: rgba(15, 23, 42, 0.45);
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: var(--space-4);
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  background: var(--scrim-strong);
+  padding: 0;
+  animation: opp-confirm-scrim-in var(--duration-fast) var(--ease-out);
 }
 
 .opp-detail__confirm-card {
-  width: min(100%, 420px);
-  background: var(--surface-solid);
-  border-radius: var(--radius) var(--radius) 16px 16px;
-  padding: 1.1rem 1rem 1rem;
+  width: 100%;
+  background: color-mix(in srgb, var(--surface-solid) 97%, transparent);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding: 1rem var(--page-pad-x) var(--sheet-pad-bottom);
   box-shadow: var(--shadow-sheet);
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  animation: ui-sheet-up var(--duration) var(--ease-out);
 }
 
 .opp-detail__confirm-card h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.05rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
 }
 
 .opp-detail__confirm-card p {
@@ -729,28 +737,40 @@
 }
 
 .opp-detail__confirm-actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 0.55rem;
 }
 
 .opp-detail__confirm-actions .btn {
-  min-height: 42px;
+  min-height: var(--touch-min);
+  border-radius: 12px;
+}
+
+@keyframes opp-confirm-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opp-detail__confirm,
+  .opp-detail__confirm-card {
+    animation: none !important;
+  }
 }
 
 @media (max-width: 380px) {
-  .opp-detail {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+  .opp-detail__confirm-card {
+    gap: 0.5rem;
+    padding-top: 0.85rem;
   }
 
-  .opp-detail .screen-header--flush {
-    margin-left: calc(var(--space-3) * -1);
-    margin-right: calc(var(--space-3) * -1);
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+  .opp-detail__confirm-card h3 {
+    font-size: 1rem;
   }
+}
 
+@media (max-width: 380px) {
   .opp-detail__fields > div {
     grid-template-columns: 4.8rem 1fr;
   }

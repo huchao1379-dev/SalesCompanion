@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
+import { createPortal } from 'react-dom'
 import type { LlmModelOption } from '../api/client'
 import { IconCheck, IconChevronDown } from './DashIcons'
 import './ModelSwitcher.css'
@@ -26,6 +33,7 @@ const PROVIDER_LABEL: Record<ProviderId, string> = {
 const RECENT_KEY = 'salescompanion.llm.recent'
 const RECENT_MAX = 3
 const SEARCH_THRESHOLD = 8
+const MOBILE_MQ = '(max-width: 640px)'
 
 function resolveProvider(option: ModelSwitcherOption): ProviderId {
   if (option.provider === 'zhipu' || option.provider === 'deepseek' || option.provider === 'openai') {
@@ -39,10 +47,12 @@ function resolveProvider(option: ModelSwitcherOption): ProviderId {
 }
 
 function displayName(option: ModelSwitcherOption): string {
-  return option.label
-    .replace(/\s*[·•]\s*(智谱|DeepSeek|OpenAI)\s*$/i, '')
-    .replace(/\s*\((?:智谱|DeepSeek|OpenAI)\)\s*$/i, '')
-    .trim() || option.id
+  return (
+    option.label
+      .replace(/\s*[·•]\s*(智谱|DeepSeek|OpenAI)\s*$/i, '')
+      .replace(/\s*\((?:智谱|DeepSeek|OpenAI)\)\s*$/i, '')
+      .trim() || option.id
+  )
 }
 
 function resolveTag(option: ModelSwitcherOption): string {
@@ -94,6 +104,20 @@ function buildGroups(options: ModelSwitcherOption[]): ProviderGroup[] {
   })
 }
 
+function useMobileSheet() {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia(MOBILE_MQ).matches : false,
+  )
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_MQ)
+    const sync = () => setMobile(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+  return mobile
+}
+
 type Props = {
   modelId: string
   modelLabel: string
@@ -125,6 +149,8 @@ export function ModelSwitcher({
   const [query, setQuery] = useState('')
   const [recentIds, setRecentIds] = useState<string[]>([])
   const searchRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const mobileSheet = useMobileSheet()
   const canSwitch = !disabled && models.length > 1
   const groups = useMemo(() => buildGroups(models), [models])
   const normalizedQuery = query.trim().toLowerCase()
@@ -169,6 +195,31 @@ export function ModelSwitcher({
     }
   }, [open, models.length])
 
+  // Portaled mobile sheet sits outside pickerRef — dismiss on outside tap / Esc.
+  useEffect(() => {
+    if (!open || !mobileSheet) return
+    function onPointerDown(event: MouseEvent | TouchEvent) {
+      const target = event.target as Node | null
+      if (!target) return
+      const el = target as Element
+      // Scrim / menu handle their own close; ignore the whole portal.
+      if (typeof el.closest === 'function' && el.closest('.model-switcher__portal')) return
+      if (pickerRef?.current?.contains(target)) return
+      onToggle()
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') onToggle()
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('touchstart', onPointerDown, { passive: true })
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('touchstart', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, mobileSheet, onToggle, pickerRef])
+
   function handleSelect(id: string) {
     if (!id || id === modelId || switching) return
     writeRecentId(id)
@@ -185,6 +236,94 @@ export function ModelSwitcher({
   ]
     .filter(Boolean)
     .join(' ')
+
+  const menu = open && models.length > 0 ? (
+    <div
+      ref={menuRef}
+      className={`model-switcher__menu${mobileSheet ? ' is-sheet' : ''}`}
+      role="menu"
+      aria-label="选择模型"
+    >
+      {showSearch ? (
+        <div className="model-switcher__search">
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            placeholder="搜索模型或厂商"
+            aria-label="搜索模型"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') onToggle()
+            }}
+          />
+        </div>
+      ) : null}
+
+      <div className="model-switcher__scroll">
+        {recentOptions.length > 0 ? (
+          <section className="model-switcher__group" aria-label="最近使用">
+            <p className="model-switcher__group-title">最近使用</p>
+            <ul className="model-switcher__list">
+              {recentOptions.map((option) => (
+                <li key={`recent-${option.id}`}>
+                  <ModelOptionButton
+                    option={option}
+                    selected={option.id === modelId}
+                    switching={switching}
+                    onSelect={handleSelect}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {filteredGroups.length === 0 ? (
+          <p className="model-switcher__empty">没有匹配的模型</p>
+        ) : (
+          filteredGroups.map((group) => (
+            <section key={group.id} className="model-switcher__group" aria-label={group.label}>
+              <p className="model-switcher__group-title">{group.label}</p>
+              <ul className="model-switcher__list">
+                {group.options.map((option) => (
+                  <li key={option.id}>
+                    <ModelOptionButton
+                      option={option}
+                      selected={option.id === modelId}
+                      switching={switching}
+                      onSelect={handleSelect}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
+        )}
+      </div>
+    </div>
+  ) : null
+
+  const portalHost =
+    typeof document !== 'undefined'
+      ? document.querySelector('.app-shell') || document.body
+      : null
+
+  const sheet =
+    menu && mobileSheet && portalHost
+      ? createPortal(
+          <div className="model-switcher__portal" role="presentation">
+            <button
+              type="button"
+              className="model-switcher__scrim"
+              aria-label="关闭模型列表"
+              onClick={onToggle}
+            />
+            {menu}
+          </div>,
+          portalHost,
+        )
+      : menu
 
   return (
     <div className={rootClass} ref={pickerRef}>
@@ -207,71 +346,7 @@ export function ModelSwitcher({
         {canSwitch ? <IconChevronDown className="model-switcher__chevron" /> : null}
       </button>
 
-      {open && models.length > 0 ? (
-        <div className="model-switcher__menu" role="menu" aria-label="选择模型">
-          {showSearch ? (
-            <div className="model-switcher__search">
-              <input
-                ref={searchRef}
-                type="search"
-                value={query}
-                placeholder="搜索模型或厂商"
-                aria-label="搜索模型"
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') onToggle()
-                }}
-              />
-            </div>
-          ) : null}
-
-          <div className="model-switcher__scroll">
-            {recentOptions.length > 0 ? (
-              <section className="model-switcher__group" aria-label="最近使用">
-                <p className="model-switcher__group-title">最近使用</p>
-                <ul className="model-switcher__list">
-                  {recentOptions.map((option) => (
-                    <li key={`recent-${option.id}`}>
-                      <ModelOptionButton
-                        option={option}
-                        selected={option.id === modelId}
-                        switching={switching}
-                        onSelect={handleSelect}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-
-            {filteredGroups.length === 0 ? (
-              <p className="model-switcher__empty">没有匹配的模型</p>
-            ) : (
-              filteredGroups.map((group) => (
-                <section
-                  key={group.id}
-                  className="model-switcher__group"
-                  aria-label={group.label}
-                >
-                  <p className="model-switcher__group-title">{group.label}</p>
-                  <ul className="model-switcher__list">
-                    {group.options.map((option) => (
-                      <li key={option.id}>
-                        <ModelOptionButton
-                          option={option}
-                          selected={option.id === modelId}
-                          switching={switching}
-                          onSelect={handleSelect}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))
-            )}
-          </div>
-        </div>
-      ) : null}
+      {sheet}
     </div>
   )
 }

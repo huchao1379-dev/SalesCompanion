@@ -515,6 +515,50 @@ apiRouter.get('/accounts', async (_req, res) => {
   res.json({ accounts: await repository.listAccounts() })
 })
 
+apiRouter.post('/accounts/:id/contacts', async (req, res) => {
+  const account = await repository.getAccount(req.params.id) || await resolveAccount(req.params.id)
+  if (!account) {
+    res.status(404).json({ error: 'account not found' })
+    return
+  }
+  const body = (req.body || {}) as {
+    name?: unknown
+    title?: unknown
+    phone?: unknown
+  }
+  const name = typeof body.name === 'string' ? body.name.trim() : ''
+  if (!name) {
+    res.status(400).json({ error: 'name is required' })
+    return
+  }
+  if (name.length > 100) {
+    res.status(400).json({ error: 'name is too long' })
+    return
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const phone = typeof body.phone === 'string' ? body.phone.trim() : ''
+  try {
+    const contact = await repository.createContact({
+      accountId: account.id,
+      name,
+      title: title || undefined,
+      phone: phone || undefined,
+    })
+    res.status(201).json({
+      contact,
+      meta: {
+        dataSource: repository.mode,
+        accountId: account.id,
+        accountRef: account.externalKey,
+        note: '联系人已写入 Dataverse；部门/角色等扩展字段仍可能显示为待补充。',
+      },
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'create contact failed'
+    res.status(502).json({ error: message })
+  }
+})
+
 apiRouter.get('/accounts/:id', async (req, res) => {
   const account = await repository.getAccount(req.params.id) || await resolveAccount(req.params.id)
   if (!account) {

@@ -15,6 +15,12 @@ import {
   insightSignalSchema,
 } from '../llm/schemas.js'
 import { OPPORTUNITY_INSIGHT_SYSTEM } from './prompts.js'
+import {
+  ensureMinActions,
+  polishInsightActions,
+  polishInsightSummary,
+  polishPendingChecks,
+} from './insightPolish.js'
 import { nowIsoInZone } from '../util/datetime.js'
 import type { z } from 'zod'
 
@@ -275,18 +281,28 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
 
   const gapClause =
     missing.length > 0
-      ? `进入下一阶段仍缺：${missing.slice(0, 3).join('、')}${missing.length > 3 ? '等' : ''}。`
+      ? `晋级卡点：仍缺${missing.slice(0, 3).join('、')}${missing.length > 3 ? '等' : ''}。`
       : opp.stage === 'Closed'
-        ? '商机已关闭，以复盘与归档为主。'
-        : '推进下一阶段所需关键信息已较齐备，仍需人工确认写入。'
+        ? '商机已关闭，以复盘归档为主。'
+        : '晋级信息较齐，待你确认是否进入下一阶段。'
 
   const visitClause = visit?.summary
-    ? `最近互动（${visit.date}）：${visit.summary.slice(0, 60)}${visit.summary.length > 60 ? '…' : ''}`
+    ? `最近互动（${visit.date}）：${visit.summary.slice(0, 56)}${visit.summary.length > 56 ? '…' : ''}`
     : recentVisits.length > 0
-      ? `同客户近期有 ${recentVisits.length} 条拜访记录可参考`
-      : '暂无可靠客户互动记录'
+      ? `同客户近有 ${recentVisits.length} 条拜访可参考`
+      : '暂无可靠互动记录'
 
-  const summary = `「${opp.name}」当前处于${stage}阶段。${gapClause}${visitClause}。关键预算、竞争与决策节奏仍待核实。`
+  const unknownBits: string[] = []
+  const budgetUnknown = !opp.budgetStatus || /待补充|未知|未填/.test(opp.budgetStatus)
+  const competitionUnknown = !opp.competition || /待补充|未知|未填/.test(opp.competition)
+  if (budgetUnknown) unknownBits.push('预算')
+  if (competitionUnknown) unknownBits.push('竞争')
+  const riskClause =
+    unknownBits.length > 0
+      ? `${unknownBits.join('与')}情况仍待核实。`
+      : '无明显字段缺口，关注决策节奏即可。'
+
+  const summary = `「${opp.name}」处于${stage}。${gapClause}${visitClause}。${riskClause}`
 
   const pendingChecks: InsightPendingCheck[] = missing.slice(0, 3).map((field, i) => ({
     id: `missing_${i + 1}`,
@@ -300,14 +316,14 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
       source: 'missing_crm_field',
     })
   }
-  if ((opp.budgetStatus || '').includes('待补充') || !opp.budgetStatus) {
+  if (budgetUnknown) {
     pendingChecks.push({
       id: 'budget',
       text: '预算到位情况尚待确认',
       source: 'missing_crm_field',
     })
   }
-  if ((opp.competition || '').includes('待补充') || !opp.competition) {
+  if (competitionUnknown) {
     pendingChecks.push({
       id: 'competition',
       text: '竞争格局与主要对手尚未核实',
@@ -319,8 +335,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   if (missing.length > 0) {
     actions.push({
       id: 'fill_missing',
-      title: `补齐「${missing[0]}」等推进字段`,
-      description: `对照进入下一阶段缺口：${missing.slice(0, 3).join('、')}`,
+      title: `补齐「${missing[0]}」${missing.length > 1 ? '等缺口' : ''}`,
+      description: `晋级仍缺：${missing.slice(0, 3).join('、')}`,
       priority: 'immediate',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -332,8 +348,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   } else if (opp.stage !== 'Closed') {
     actions.push({
       id: 'confirm_advance',
-      title: `确认是否推进「${opp.name}」至下一阶段`,
-      description: '关键信息已较齐备，推进前仍需人工确认',
+      title: `确认「${opp.name}」是否晋级`,
+      description: '字段较齐，晋级前仍需人工拍板',
       priority: 'this_week',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -346,15 +362,15 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
 
   actions.push({
     id: 'follow_contact',
-    title: contact ? `跟进联系人${contact}` : '确认主联系人并安排跟进',
+    title: contact ? `闭环与${contact}的未决问题` : '确认主联系人并约跟进',
     description: visit?.summary
-      ? '围绕最近互动中的未决问题闭环'
-      : '补充决策链与联系方式，避免跟进断档',
+      ? '围绕最近互动里未答复的点收口'
+      : '先补决策链与联系方式，避免断档',
     priority: 'immediate',
     ownerName: opp.ownerName || contact || null,
     contactName: contact || null,
     dueAt: null,
-    dueLabel: '建议 2 日内',
+    dueLabel: '建议2日内',
     source: visit?.summary ? 'visit' : 'opportunity',
     actionType: 'follow_up',
   })
@@ -362,8 +378,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   if (recentVisits.length > 0 || visit) {
     actions.push({
       id: 'schedule_next_touch',
-      title: '设定下次拜访或演示',
-      description: '结合近期互动节奏，在日历中留痕',
+      title: '预约下次拜访或产品演示',
+      description: '按近期互动节奏在日历留痕',
       priority: 'this_week',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -375,8 +391,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   } else {
     actions.push({
       id: 'log_first_visit',
-      title: `为「${opp.accountName}」安排首次/补访`,
-      description: '缺少近期互动，需先建立可核实的接触记录',
+      title: `为「${opp.accountName}」安排补访`,
+      description: '缺近期互动，先建立可核实接触',
       priority: 'this_week',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -390,8 +406,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   if (opp.kind === 'draft') {
     actions.push({
       id: 'review_draft',
-      title: '核验草稿字段后确认同步',
-      description: 'AI/手动草稿不会自动改写正式商机，需人工确认',
+      title: '核验草稿后确认同步',
+      description: '草稿不会自动改写正式商机',
       priority: 'immediate',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -403,8 +419,8 @@ function heuristicInsight(req: OpportunityInsightRequest, recentVisits: NonNulla
   } else {
     actions.push({
       id: 'prepare_materials',
-      title: '准备下一阶段方案或报价材料',
-      description: '针对产品线与客户场景提前备答',
+      title: '准备下一阶段方案/报价材料',
+      description: '按产品线与临床场景提前备答',
       priority: 'later',
       ownerName: opp.ownerName || contact || null,
       contactName: contact || null,
@@ -433,6 +449,7 @@ function assembleResult(params: {
   summary: string
   pendingChecks: InsightPendingCheck[]
   actions: InsightAction[]
+  fallbackActions?: InsightAction[]
   feedbackTone: 'positive' | 'neutral' | 'risk' | null
   confidence: number
   mode: OpportunityInsightResult['mode']
@@ -445,8 +462,15 @@ function assembleResult(params: {
   hasWinForecast: boolean
   contactName?: string
 }): OpportunityInsightResult {
-  const pendingChecks = normalizePending(params.pendingChecks)
-  const actions = normalizeActions(params.actions, params.contactName)
+  const pendingChecks = polishPendingChecks(normalizePending(params.pendingChecks))
+  const polishedActions = polishInsightActions(
+    normalizeActions(params.actions, params.contactName),
+    { contactName: params.contactName },
+  )
+  const actions = ensureMinActions(
+    polishedActions,
+    params.fallbackActions || polishedActions,
+  )
   const signals = buildCrmSignals({
     stage: params.stage,
     kind: params.kind,
@@ -459,7 +483,7 @@ function assembleResult(params: {
   })
 
   return {
-    summary: params.summary.trim(),
+    summary: polishInsightSummary(params.summary),
     signals,
     pendingChecks,
     actions,
@@ -582,9 +606,9 @@ export async function generateOpportunityInsight(
             notes: v.notes,
           })),
           instruction:
-            '严格按 JSON Schema 输出；不得因 refreshNonce 改变事实判断；信息不足写入 pendingChecks；禁止输出赢单率百分比。',
+            '严格 JSON；卡点先行；actions 必须具体可执行；禁止空泛跟进与赢单率百分比。',
         }),
-        temperature: 0.2,
+        temperature: 0.15,
         maxTokens: 900,
         schema: opportunityInsightLlmOutputSchema,
       })
@@ -605,6 +629,7 @@ export async function generateOpportunityInsight(
     summary,
     pendingChecks,
     actions,
+    fallbackActions: fallback.actions,
     feedbackTone,
     confidence,
     mode,

@@ -245,6 +245,8 @@ export type AgentMessage = {
   progressLabel?: string
   /** Utterance to re-run on retry without duplicating the user bubble. */
   retryUtterance?: string
+  /** In-memory only: attachments to re-send on retry (stripped before localStorage). */
+  retryAttachments?: OrchestratorAttachment[]
 }
 
 /** Client-supplied file for this turn (base64, no data-URL prefix). */

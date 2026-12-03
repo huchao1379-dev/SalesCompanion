@@ -7,15 +7,15 @@
   width: 100%;
   height: auto;
   max-height: min(78dvh, 680px);
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(22px);
+  background: color-mix(in srgb, var(--surface-solid) 96%, transparent);
+  backdrop-filter: var(--blur-strong, var(--blur));
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   box-shadow: var(--shadow-sheet);
-  padding: 0 var(--space-5) calc(var(--space-3) + var(--safe-bottom));
+  padding: 0 var(--page-pad-x) calc(var(--space-3) + var(--dock-bottom-inset));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  animation: sheet-up 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sheet-up 0.32s var(--ease-out);
   will-change: transform;
 }
 
@@ -251,8 +251,8 @@
 
 @media (max-width: 380px) {
   .insights-sheet {
-    padding-left: var(--space-3);
-    padding-right: var(--space-3);
+    max-height: min(84dvh, 680px);
+    gap: var(--space-2);
   }
 
   .insight-card {
@@ -262,11 +262,16 @@
   .insights-sheet__head {
     gap: var(--space-2);
   }
+
+  .insights-sheet__title-row h2 {
+    font-size: 1.18rem;
+  }
 }
 
 @media (orientation: landscape) and (max-height: 480px) {
   .insights-sheet {
     max-height: min(92dvh, 100%);
+    padding-bottom: calc(var(--space-2) + var(--dock-bottom-inset));
   }
 
   .insight-card__text {

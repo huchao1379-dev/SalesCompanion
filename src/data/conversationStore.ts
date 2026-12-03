@@ -70,16 +70,22 @@ const MAX_PREVIEW_CHARS = 350_000
 function sanitizeMessagePreviews(state: ConversationState): ConversationState {
   let changed = false
   const messages = state.messages.map((m) => {
-    if (!m.attachments?.some((a) => (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS)) {
-      return m
+    let next = m
+    if (m.retryAttachments?.length) {
+      changed = true
+      const { retryAttachments: _drop, ...rest } = next
+      next = rest
     }
-    changed = true
-    return {
-      ...m,
-      attachments: m.attachments.map((a) =>
-        (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS ? { ...a, previewUrl: undefined } : a,
-      ),
+    if (next.attachments?.some((a) => (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS)) {
+      changed = true
+      next = {
+        ...next,
+        attachments: next.attachments!.map((a) =>
+          (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS ? { ...a, previewUrl: undefined } : a,
+        ),
+      }
     }
+    return next
   })
   return changed ? { ...state, messages } : state
 }
@@ -138,12 +144,14 @@ export function loadConversation(): ConversationState {
 }
 
 export function saveConversation(state: ConversationState) {
-  const next: ConversationState = sanitizeMessagePreviews({
+  // Keep full previews in the returned (in-memory) state so the bubble still
+  // shows phone photos; only the localStorage copy is size-capped.
+  const next: ConversationState = {
     ...state,
     updatedAt: new Date().toISOString(),
-  })
+  }
   const lib = readLibrary()
-  lib.byId[next.conversationId] = next
+  lib.byId[next.conversationId] = sanitizeMessagePreviews(next)
   lib.activeId = next.conversationId
   writeLibrary(lib)
   return next

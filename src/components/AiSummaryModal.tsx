@@ -44,9 +44,10 @@ export function AiSummaryModal({ open, original, summary, busy = false, onClose,
 
   const displayOriginal = original.trim() || '（暂无原文）'
   const canSave = Boolean(draft.trim()) && !busy
+  const host = document.querySelector('.app-shell') || document.body
 
   return createPortal(
-    <div className="ai-summary-modal-root" role="presentation">
+    <div className="ai-summary-modal-root ui-overlay-root" role="presentation">
       <button
         type="button"
         className="ai-summary-modal__scrim"
@@ -57,12 +58,15 @@ export function AiSummaryModal({ open, original, summary, busy = false, onClose,
         }}
       />
       <div
-        className={`ai-summary-modal${editing ? ' is-editing' : ''}${busy ? ' is-busy' : ''}`}
+        className={`ai-summary-modal ui-sheet${editing ? ' is-editing' : ''}${busy ? ' is-busy' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
       >
+        <div className="ui-sheet__grab" aria-hidden>
+          <span className="ui-sheet__handle" />
+        </div>
         <header className="ai-summary-modal__head">
           <div className="ai-summary-modal__title-row">
             <span className="ai-summary-modal__icon" aria-hidden>
@@ -181,6 +185,6 @@ export function AiSummaryModal({ open, original, summary, busy = false, onClose,
         </footer>
       </div>
     </div>,
-    document.body,
+    host,
   )
 }

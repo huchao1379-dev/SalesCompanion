@@ -45,6 +45,8 @@ const MIME_BY_EXT: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   bmp: 'image/bmp',
+  heic: 'image/heic',
+  heif: 'image/heif',
   doc: 'application/msword',
   xls: 'application/vnd.ms-excel',
   ppt: 'application/vnd.ms-powerpoint',
@@ -266,6 +268,13 @@ export async function understandAttachments(
     }
 
     if (isImageMime(mime)) {
+      if (/image\/hei[cf]/i.test(mime) || /\.hei[cf]$/i.test(name)) {
+        visionDegraded = true
+        summaries.push(
+          `- ${name}（图片）：HEIC/HEIF 格式多数视觉模型无法识别。请在手机上改为「兼容性最好」拍照，或导出为 JPG/PNG 后再传。`,
+        )
+        continue
+      }
       try {
         const description = await describeImage({ ...att, mimeType: mime }, b64, userQuestion)
         if (!hasVisionModel()) visionDegraded = true

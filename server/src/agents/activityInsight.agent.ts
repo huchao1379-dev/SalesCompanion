@@ -16,6 +16,12 @@ import {
   insightSignalSchema,
 } from '../llm/schemas.js'
 import { ACTIVITY_INSIGHT_SYSTEM } from './prompts.js'
+import {
+  ensureMinActions,
+  polishInsightActions,
+  polishInsightSummary,
+  polishPendingChecks,
+} from './insightPolish.js'
 import { nowIsoInZone } from '../util/datetime.js'
 import type { z } from 'zod'
 
@@ -277,15 +283,17 @@ function heuristicInsight(
         : `已匹配到 ${opportunities.length} 个开放商机，当前以「${opportunities[0].name || opportunities[0].productLine}」（${stageZh(opportunities[0].stage)}）为主`
 
   const resultClause = result
-    ? `本次${typeLabel}已进行，活动结果为：${result.slice(0, 80)}${result.length > 80 ? '…' : ''}`
-    : `本次${typeLabel}记录已创建，活动结果细节仍待补充`
+    ? `本次${typeLabel}核心结果：${result.slice(0, 72)}${result.length > 72 ? '…' : ''}`
+    : `本次${typeLabel}已建档，但活动结果未写全，团队难以复盘`
 
   const gapClause =
     opportunities.length === 0
-      ? '是否已形成明确采购需求、以及是否需要新建商机仍待确认。'
-      : '采购节奏与下一步会议安排仍待确认。'
+      ? '是否已形成采购意向、要不要新建商机，仍待你确认。'
+      : contact
+        ? `建议尽快闭环与${contact}的未决问题，并明确下次触达。`
+        : '下一步会议/报价窗口仍待确认。'
 
-  const summary = `${resultClause}。当前活动状态为${status.value}，${oppLine}。${gapClause}`
+  const summary = `${resultClause}。${oppLine}（活动${status.value}）。${gapClause}`
 
   const pendingChecks: InsightPendingCheck[] = []
   if (!result) {
@@ -331,8 +339,8 @@ function heuristicInsight(
   }
   actions.push({
     id: 'log_activity_outcome',
-    title: '在 CRM 中核验并留痕本次活动结果',
-    description: '确认状态、备注与联系人记录完整，便于团队复盘',
+    title: result ? '核验并同步本次活动备注' : '补全活动结果并同步 CRM',
+    description: result ? '确认状态/联系人完整，便于团队复盘' : '结果字段为空，影响商机判断',
     priority: 'immediate',
     ownerName: contact ?? null,
     contactName: contact ?? null,
@@ -344,8 +352,8 @@ function heuristicInsight(
   if (opportunities.length === 0) {
     actions.push({
       id: 'decide_opportunity',
-      title: `确认「${org}」是否需新建商机`,
-      description: '对照本次沟通结果，判断是否进入管线或仅作培育',
+      title: `判断「${org}」是否新建商机`,
+      description: '对照本次沟通：进管线还是仅培育',
       priority: 'this_week',
       ownerName: contact ?? null,
       contactName: contact ?? null,
@@ -356,10 +364,11 @@ function heuristicInsight(
     })
   } else {
     const opp = opportunities[0]
+    const label = opp.name || opp.productLine || '关联商机'
     actions.push({
       id: 'advance_opportunity',
-      title: `推进商机「${opp.name || opp.productLine}」`,
-      description: `对照当前阶段（${stageZh(opp.stage)}）补齐下一阶段所需材料`,
+      title: `对照${stageZh(opp.stage)}补齐「${label}」缺口`,
+      description: '把晋级所需材料/字段一次补全',
       priority: 'this_week',
       ownerName: contact ?? null,
       contactName: contact ?? null,
@@ -372,8 +381,8 @@ function heuristicInsight(
   if (recentVisits.length > 0) {
     actions.push({
       id: 'schedule_next_touch',
-      title: '结合近期拜访设定下次触达',
-      description: '避免跟进断档，并在日历/活动中留痕',
+      title: contact ? `与${contact}约定下次触达` : '在日历留下次触达',
+      description: '结合近期拜访节奏，避免跟进断档',
       priority: 'later',
       ownerName: contact ?? null,
       contactName: contact ?? null,
@@ -385,8 +394,8 @@ function heuristicInsight(
   } else {
     actions.push({
       id: 'prepare_materials',
-      title: '准备平台兼容性或临床场景补充材料',
-      description: '针对本次沟通中可预见的技术问题提前备答',
+      title: '准备临床/兼容性答疑材料',
+      description: '针对本次可能追问的技术点提前备答',
       priority: 'this_week',
       ownerName: contact ?? null,
       contactName: contact ?? null,
@@ -410,6 +419,7 @@ function assembleResult(params: {
   summary: string
   pendingChecks: InsightPendingCheck[]
   actions: InsightAction[]
+  fallbackActions?: InsightAction[]
   feedbackTone: 'positive' | 'neutral' | 'risk' | null
   confidence: number
   mode: ActivityInsightResult['mode']
@@ -419,8 +429,15 @@ function assembleResult(params: {
   recentVisitCount: number
   contactName?: string
 }): ActivityInsightResult {
-  const pendingChecks = normalizePending(params.pendingChecks)
-  const actions = normalizeActions(params.actions, params.contactName)
+  const pendingChecks = polishPendingChecks(normalizePending(params.pendingChecks))
+  const polishedActions = polishInsightActions(
+    normalizeActions(params.actions, params.contactName),
+    { contactName: params.contactName },
+  )
+  const actions = ensureMinActions(
+    polishedActions,
+    params.fallbackActions || polishedActions,
+  )
   const signals = buildCrmSignals({
     activityStatus: params.activityStatus,
     opportunityCount: params.opportunityCount,
@@ -431,7 +448,7 @@ function assembleResult(params: {
   })
 
   return {
-    summary: params.summary.trim(),
+    summary: polishInsightSummary(params.summary),
     signals,
     pendingChecks,
     actions,
@@ -563,9 +580,9 @@ export async function generateActivityInsight(
             result: stripResultPrefix(v.notes),
           })),
           instruction:
-            '严格按 JSON Schema 输出；不得因 refreshNonce 改变事实判断；信息不足写入 pendingChecks。',
+            '严格 JSON；结论先行；actions 必须具体可执行；禁止空泛跟进话术；不足写入 pendingChecks。',
         }),
-        temperature: 0.2,
+        temperature: 0.15,
         maxTokens: 900,
         schema: activityInsightLlmOutputSchema,
       })
@@ -586,6 +603,7 @@ export async function generateActivityInsight(
     summary,
     pendingChecks,
     actions,
+    fallbackActions: fallback.actions,
     feedbackTone,
     confidence,
     mode,

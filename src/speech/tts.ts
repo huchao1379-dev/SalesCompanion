@@ -192,6 +192,33 @@ export async function probeIFlytekTts(): Promise<boolean> {
 export function unlockSpeech() {
   unlockAudioContext()
   void probeIFlytekTts()
+  // Prime HTMLAudio during the gesture so 讯飞 data: fallback can play later.
+  if (typeof window !== 'undefined') {
+    try {
+      const el = ensureSharedAudio()
+      const epoch = sharedAudioEpoch
+      // Minimal silent wav — keeps mobile autoplay gate open across the TTS fetch.
+      el.src =
+        'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
+      void el
+        .play()
+        .then(() => {
+          if (epoch !== sharedAudioEpoch) return
+          try {
+            el.pause()
+            el.removeAttribute('src')
+            el.load()
+          } catch {
+            // ignore
+          }
+        })
+        .catch(() => {
+          /* gesture may still unlock AudioContext above */
+        })
+    } catch {
+      // ignore
+    }
+  }
   const s = synth()
   if (!s) return
   void ensureVoices()
@@ -472,7 +499,7 @@ function playViaHtmlAudioDataUrl(
   isStale: () => boolean,
   onStart: () => void,
   onEnd: () => void,
-  onFail: () => void,
+  onFail: (code?: SpeechSynthesisErrorEvent['error']) => void,
 ): void {
   // data: avoids blob: CSP blocks; may still fail on huge payloads (hence Web Audio first).
   sharedDataUrl = `data:${mime};base64,${audioBase64}`
@@ -498,7 +525,7 @@ function playViaHtmlAudioDataUrl(
     if (isStale()) return
     const name = playErr instanceof DOMException ? playErr.name : ''
     if (name === 'AbortError') return
-    onFail()
+    onFail(name === 'NotAllowedError' ? 'not-allowed' : 'synthesis-failed')
   })
 }
 
@@ -559,9 +586,16 @@ function speakViaIFlytek(text: string, options: SpeakOptions = {}): () => void {
       if (played || isStale()) return
 
       // 2) HTMLAudio data: fallback (still no blob:).
-      playViaHtmlAudioDataUrl(result.audioBase64, mime, isStale, markStarted, succeedEnd, () => {
-        fail('synthesis-failed')
-      })
+      playViaHtmlAudioDataUrl(
+        result.audioBase64,
+        mime,
+        isStale,
+        markStarted,
+        succeedEnd,
+        (code) => {
+          fail(code || 'synthesis-failed')
+        },
+      )
     } catch (err) {
       if (isStale() || controller.signal.aborted) return
       const status =
