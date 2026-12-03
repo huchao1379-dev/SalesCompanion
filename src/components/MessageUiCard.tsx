@@ -365,7 +365,7 @@ export function MessageUiCard({
       primary.length > 0 ||
       secondary.length > 0 ||
       Boolean(ui.sections?.some((section) => section.bullets?.length)) ||
-      Boolean(followUps.length) ||
+      Boolean(followUps?.length) ||
       Boolean(emailDraft) ||
       showEmailSend
     // Title-only shells render as empty white boxes — skip them.

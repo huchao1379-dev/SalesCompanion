@@ -105,6 +105,7 @@ function modelIdentityAnswer(): PlannerOutput {
     title: '当前模型',
     confidence: 0.95,
     primaryIntent: 'general_assist',
+    followUps: [],
     usedTools: [],
   }
 }
@@ -169,7 +170,13 @@ export function parsePlannerFinal(raw: string): PlannerOutput {
         .replace(/\\\\/g, '\\')
         .trim()
       if (answer) {
-        return { answer: answer.slice(0, 4000), confidence: 0.55, primaryIntent: 'none' }
+        return {
+          answer: answer.slice(0, 4000),
+          confidence: 0.55,
+          primaryIntent: 'none',
+          followUps: [],
+          usedTools: [],
+        }
       }
     }
     if (text.length >= 1 && !/^\s*\{/.test(text)) {
@@ -177,6 +184,8 @@ export function parsePlannerFinal(raw: string): PlannerOutput {
         answer: text.slice(0, 4000),
         confidence: 0.55,
         primaryIntent: 'none',
+        followUps: [],
+        usedTools: [],
       }
     }
     throw new Error('Planner final output empty')

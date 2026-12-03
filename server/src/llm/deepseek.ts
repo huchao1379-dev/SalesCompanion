@@ -150,7 +150,7 @@ export async function chatStructured<T>(params: {
   }
 }
 
-export function parseStructuredJson<T>(raw: string, schema: z.ZodType<T>): T {
+export function parseStructuredJson<S extends z.ZodTypeAny>(raw: string, schema: S): z.output<S> {
   const parsed = parseJsonLenient(raw)
   return schema.parse(parsed)
 }
