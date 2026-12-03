@@ -134,13 +134,13 @@ function toInputFromMessages(messages: ChatMessage[]): unknown[] {
   return input
 }
 
-export async function chatStructured<T>(params: {
+export async function chatStructured<S extends z.ZodTypeAny>(params: {
   system: string
   user: string
   temperature?: number
   maxTokens?: number
-  schema: z.ZodType<T>
-}): Promise<{ data: T; mode: 'openai'; raw: string }> {
+  schema: S
+}): Promise<{ data: z.output<S>; mode: 'openai'; raw: string }> {
   const makeRequest = async (messages: ChatMessage[]) => {
     const result = await postResponses(
       baseBody({

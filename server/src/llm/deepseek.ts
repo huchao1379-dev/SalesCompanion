@@ -99,13 +99,13 @@ async function requestCompletion(
   return choice.message
 }
 
-export async function chatStructured<T>(params: {
+export async function chatStructured<S extends z.ZodTypeAny>(params: {
   system: string
   user: string
   temperature?: number
   maxTokens?: number
-  schema: z.ZodType<T>
-}): Promise<{ data: T; mode: LlmSuccessMode; raw: string }> {
+  schema: S
+}): Promise<{ data: z.output<S>; mode: LlmSuccessMode; raw: string }> {
   if (hasOpenAI()) {
     return openai.chatStructured(params)
   }

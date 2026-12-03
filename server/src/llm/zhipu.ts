@@ -100,17 +100,17 @@ async function requestCompletion(
   return choice.message
 }
 
-function parseStructuredJson<T>(raw: string, schema: z.ZodType<T>): T {
+function parseStructuredJson<S extends z.ZodTypeAny>(raw: string, schema: S): z.output<S> {
   return schema.parse(parseJsonLenient(raw))
 }
 
-export async function chatStructured<T>(params: {
+export async function chatStructured<S extends z.ZodTypeAny>(params: {
   system: string
   user: string
   temperature?: number
   maxTokens?: number
-  schema: z.ZodType<T>
-}): Promise<{ data: T; mode: 'zhipu'; raw: string }> {
+  schema: S
+}): Promise<{ data: z.output<S>; mode: 'zhipu'; raw: string }> {
   const messages: ChatMessage[] = [
     { role: 'system', content: params.system },
     { role: 'user', content: params.user },
