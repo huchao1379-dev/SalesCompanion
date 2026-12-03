@@ -7,8 +7,13 @@ import type {
   WorkflowRun,
   WorkflowStep,
 } from '../../agents/types'
+import { AiSummaryContent } from '../../components/AiSummaryContent'
+import '../../components/AiSummaryModal.css'
 import { DraftCard } from '../../components/DraftCard'
-import { MessageUiCard } from '../../components/MessageUiCard'
+import {
+  MessageUiCard,
+  type MessageUiModelSwitchProps,
+} from '../../components/MessageUiCard'
 import { SourceChips } from '../../components/SourceChips'
 import {
   isWorkflowComplete,
@@ -17,6 +22,7 @@ import {
 import { IconCheck, IconSpark } from '../../components/DashIcons'
 import {
   BOT_NAME,
+  CONTEXT_CHIPS,
   completionStatusLabel,
   failureLabel,
   formatTimeSeparator,
@@ -24,6 +30,7 @@ import {
   isAssistantTurnStart,
   messageAgentName,
   resolveWorkflowAnchorMessageId,
+  shouldRenderRichAssistantContent,
   shouldShowTimeSeparator,
 } from './chatHelpers'
 
@@ -47,6 +54,8 @@ type Props = {
   onSendExample: (text: string) => void
   onRetryMessage: (m: AgentMessage) => void
   onFocusComposerWithPrompt: (text: string) => void
+  /** Mirror dock context chips inside rich CRM replies. */
+  onContextChip?: (chip: (typeof CONTEXT_CHIPS)[number]) => void
   onPersistWorkflow: (next: WorkflowRun) => void
   onConfirmWorkflowStep: (step: WorkflowStep, payload: unknown) => Promise<void>
   onSkipWorkflowStep: (step: WorkflowStep, reason?: string) => Promise<void>
@@ -56,6 +65,7 @@ type Props = {
   onConfirmDraft: (draft: DraftPayload) => void
   onDiscardDraft: (draft: DraftPayload) => void
   onRetryDraft: (draft: DraftPayload) => void
+  modelSwitch?: MessageUiModelSwitchProps
 }
 
 export function ChatMessageList({
@@ -78,6 +88,7 @@ export function ChatMessageList({
   onSendExample,
   onRetryMessage,
   onFocusComposerWithPrompt,
+  onContextChip,
   onPersistWorkflow,
   onConfirmWorkflowStep,
   onSkipWorkflowStep,
@@ -87,6 +98,7 @@ export function ChatMessageList({
   onConfirmDraft,
   onDiscardDraft,
   onRetryDraft,
+  modelSwitch,
 }: Props) {
   const blocked = busy || generating || workflowBusy
   const workflowAnchorIndex = useMemo(() => {
@@ -108,7 +120,27 @@ export function ChatMessageList({
             const errored = m.deliveryStatus === 'error'
             const turnStart = !isUser && isAssistantTurnStart(messages, index)
             const turnEnd = !isUser && isAssistantTurnEnd(messages, index)
-            const hasUiCard = Boolean(!isUser && !pending && !errored && m.ui)
+            const uiRendersCard = Boolean(
+              m.ui &&
+                (m.ui.body?.trim() ||
+                  m.ui.sections?.some((s) => s.bullets?.length) ||
+                  m.ui.metrics?.length ||
+                  m.ui.items?.length ||
+                  m.ui.facts?.length ||
+                  m.ui.followUps?.length ||
+                  m.ui.examples?.length ||
+                  m.ui.emailDraft ||
+                  m.ui.question ||
+                  m.ui.type === 'account_pulse' ||
+                  m.ui.type === 'opportunity_list' ||
+                  m.ui.type === 'order_status' ||
+                  m.ui.type === 'capture_result' ||
+                  m.ui.type === 'review' ||
+                  m.ui.type === 'clarify'),
+            )
+            const hasUiCard = Boolean(!isUser && !pending && !errored && uiRendersCard)
+            /** Answer already lives inside the UI card — avoid duplicate prose above it. */
+            const contentInUi = Boolean(hasUiCard && m.ui?.body?.trim())
             let turnHasUiCard = hasUiCard
             if (!isUser && !turnHasUiCard) {
               for (let i = index - 1; i >= 0; i--) {
@@ -132,13 +164,15 @@ export function ChatMessageList({
               m.ui?.actions?.some((a) => a.id === 'open_account') ||
                 m.ui?.type === 'account_pulse',
             )
+            const isModelIdentityReply = /底层聊天模型|当前未配置聊天模型/.test(m.content || '')
             const showAccountLink =
               Boolean(accountKey && onOpenAccount) &&
               !isUser &&
               turnEnd &&
               !pending &&
               !errored &&
-              !uiHasAccountAction
+              !uiHasAccountAction &&
+              !isModelIdentityReply
             const statusLabel = (() => {
               if (isUser || pending || !turnStart) return null
               const own = completionStatusLabel(m)
@@ -225,12 +259,63 @@ export function ChatMessageList({
                       </div>
                     ) : null}
 
-                    {m.content ? (
-                      <p
-                        className={`chat-bubble__text${errored ? ' is-error-text' : ''}${hasUiCard ? ' is-with-ui' : ''}`}
-                      >
-                        {m.content}
-                      </p>
+                    {isUser && m.attachments?.length ? (
+                      <div className="chat-bubble__attachments" aria-label="附件">
+                        {m.attachments.map((att, idx) =>
+                          att.kind === 'image' && att.previewUrl ? (
+                            <a
+                              key={`${att.name}-${idx}`}
+                              className="chat-bubble__attach-image"
+                              href={att.previewUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={att.name}
+                            >
+                              <img src={att.previewUrl} alt={att.name} />
+                            </a>
+                          ) : (
+                            <span
+                              key={`${att.name}-${idx}`}
+                              className="chat-bubble__attach-file"
+                              title={att.sizeLabel ? `${att.name} · ${att.sizeLabel}` : att.name}
+                            >
+                              {att.name}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+
+                    {m.content && !contentInUi ? (
+                      !isUser &&
+                      !errored &&
+                      !pending &&
+                      shouldRenderRichAssistantContent(m.content) ? (
+                        <div
+                          className={`chat-bubble__rich${hasUiCard ? ' is-with-ui' : ''}`}
+                        >
+                          <AiSummaryContent
+                            text={m.content}
+                            actions={
+                              turnEnd && onContextChip
+                                ? CONTEXT_CHIPS.filter((chip) => chip.id !== 'more').map(
+                                    (chip) => ({
+                                      id: chip.id,
+                                      label: chip.label,
+                                      onClick: () => onContextChip(chip),
+                                    }),
+                                  )
+                                : undefined
+                            }
+                          />
+                        </div>
+                      ) : (
+                        <p
+                          className={`chat-bubble__text${errored ? ' is-error-text' : ''}${hasUiCard ? ' is-with-ui' : ''}${isUser && m.attachments?.length ? ' has-attachments' : ''}`}
+                        >
+                          {m.content}
+                        </p>
+                      )
                     ) : null}
 
                     {hasUiCard && m.ui ? (
@@ -242,6 +327,9 @@ export function ChatMessageList({
                         onCreateFollowupTask={onCreateFollowupTask}
                         onOpenEmailDraft={(draft) => onOpenEmailDraft(m.id, draft)}
                         onSendExample={onSendExample}
+                        modelSwitch={
+                          m.ui.title === '当前模型' ? modelSwitch : undefined
+                        }
                       />
                     ) : null}
 

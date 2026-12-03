@@ -66,7 +66,7 @@ async function postResponses(body: Record<string, unknown>): Promise<ResponsesAp
   let lastError: unknown
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     try {
-      const res = await fetch(`${config.openaiBaseUrl}/v1/responses`, {
+      const res = await fetch(`${config.openaiBaseUrl}/responses`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${config.openaiApiKey}`,
@@ -204,7 +204,7 @@ export async function chatWithTools(params: {
     strict: false,
   }))
   const toolResults: Array<{ name: string; result: unknown }> = []
-  const maxToolRounds = Math.max(1, Math.min(params.maxToolRounds ?? 3, 5))
+  const maxToolRounds = Math.max(1, Math.min(params.maxToolRounds ?? 3, 8))
 
   let previousResponseId: string | undefined
   let input: unknown[] = [

@@ -74,7 +74,7 @@ export type ActivityInsightResult = {
     crmUpdatedAt: string | null
   }
   updatedAt: string
-  mode: 'deepseek' | 'openai' | 'heuristic' | 'copilotstudio'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'copilotstudio'
   agentName: string
   opportunityCount: number
   visitCount: number

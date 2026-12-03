@@ -94,7 +94,7 @@ export function VisitSummaryPanel({ items }: { items: VisitSummaryItem[] }) {
                   <span className="activity-tag is-draft">{visit.status}</span>
                 </div>
                 <p>
-                  {visit.dateLabel} · {EVENT_META[visit.type].label.toLowerCase()}
+                  {visit.dateLabel} · {EVENT_META[visit.type].label}
                 </p>
               </div>
             </div>

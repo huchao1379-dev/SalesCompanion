@@ -3,8 +3,6 @@ import type { LlmModelOption } from '../../api/client'
 import type { ConversationSummary } from '../../data/conversationStore'
 import {
   IconBack,
-  IconCheck,
-  IconChevronDown,
   IconEdit,
   IconMenu,
   IconPlus,
@@ -12,6 +10,7 @@ import {
   IconTrash,
 } from '../../components/DashIcons'
 import { IconButton } from '../../components/IconButton'
+import { ModelSwitcher } from '../../components/ModelSwitcher'
 import { BOT_NAME, formatConversationTime } from './chatHelpers'
 
 type Props = {
@@ -83,49 +82,18 @@ export function ChatHeader({
         </span>
         <div className="chat-screen__brand-copy">
           <h1>{BOT_NAME}</h1>
-          <div className="chat-screen__model-picker" ref={modelPickerRef}>
-            <button
-              type="button"
-              className={`chat-screen__model-btn${modelMenuOpen ? ' is-open' : ''}`}
-              aria-label={`当前模型 ${llmModelLabel}，点击切换`}
-              aria-haspopup="menu"
-              aria-expanded={modelMenuOpen}
-              disabled={!canSwitchModel || modelSwitching}
-              title={canSwitchModel ? '切换模型' : llmModelLabel}
-              onClick={() => {
-                if (!canSwitchModel || modelSwitching) return
-                onToggleModelMenu()
-              }}
-            >
-              <span className="chat-screen__model-name">{llmModelLabel}</span>
-              {canSwitchModel ? (
-                <IconChevronDown className="chat-screen__model-chevron" />
-              ) : null}
-            </button>
-            {modelMenuOpen && llmModels.length > 0 ? (
-              <div className="chat-screen__model-menu" role="menu" aria-label="选择模型">
-                {llmModels.map((option) => {
-                  const selected = option.id === llmModelId
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      className={selected ? 'is-active' : undefined}
-                      disabled={modelSwitching}
-                      onClick={() => {
-                        onSelectLlmModel(option.id)
-                      }}
-                    >
-                      <span>{option.label}</span>
-                      {selected ? <IconCheck className="chat-screen__model-check" /> : null}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-          </div>
+          <ModelSwitcher
+            className="chat-screen__model-picker"
+            modelId={llmModelId}
+            modelLabel={llmModelLabel}
+            models={llmModels}
+            open={modelMenuOpen}
+            switching={modelSwitching}
+            disabled={!canSwitchModel}
+            pickerRef={modelPickerRef}
+            onToggle={onToggleModelMenu}
+            onSelect={onSelectLlmModel}
+          />
         </div>
       </div>
       <div className="chat-screen__actions">

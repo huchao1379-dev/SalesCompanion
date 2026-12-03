@@ -142,6 +142,8 @@ export type MessageUiBlock = {
     | 'review'
     | 'general_assist'
   title?: string
+  /** Main answer prose for general_assist / similar cards (rendered inside the UI card). */
+  body?: string
   metrics?: MessageUiMetric[]
   items?: MessageUiItem[]
   actions?: MessageUiAction[]
@@ -205,6 +207,11 @@ export type OrchestratorRequest = {
   turnId?: string
   /** Optional images / text files for this turn. */
   attachments?: OrchestratorAttachment[]
+  /**
+   * Client-selected chat model id (e.g. glm-4.7). Applied for this turn so UI
+   * selection survives server restarts that wipe in-memory overrides.
+   */
+  llmModel?: string
 }
 
 export type WorkflowStepKind = 'log_visit' | 'update_opportunity' | 'schedule_followup'
@@ -291,10 +298,16 @@ export type OrchestratorResponse = {
   context: Record<string, string>
   latencyMs: number
   intent?: string
-  mode?: 'deepseek' | 'openai' | 'heuristic' | 'mixed' | 'copilotstudio'
+  mode?: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'mixed' | 'copilotstudio'
   degraded_reason?: string
   steps?: AgentStep[]
   workflow?: WorkflowRun
+  /** Which orchestrator path produced this turn. */
+  path?: 'autonomous' | 'legacy'
+  /** Tools the Planner invoked (autonomous path). */
+  usedTools?: string[]
+  /** Effective ORCHESTRATOR_MODE after LLM availability gating. */
+  orchestratorMode?: 'autonomous' | 'legacy'
 }
 
 export type AccountRecord = {

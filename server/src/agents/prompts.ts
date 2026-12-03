@@ -18,5 +18,7 @@ export {
   ORDER_QUERY_TOOL_ADDENDUM,
   GENERAL_ASSIST_SYSTEM,
   GENERAL_ASSIST_TOOL_ADDENDUM,
+  buildGeneralAssistSystem,
 } from './prompts/index.js'
 export type { PromptAgentKey } from './prompts/index.js'
+export type { GeneralAssistModelInfo } from './prompts/index.js'

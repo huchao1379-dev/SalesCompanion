@@ -4,8 +4,30 @@ import {
   formatGeneralAssistError,
   heuristicAssist,
 } from '../src/agents/generalAssist.agent.js'
+import { buildGeneralAssistSystem } from '../src/agents/prompts/generalAssist.js'
+import { looksLikeModelQuestion } from '../src/agents/modelQuestion.js'
 
 describe('general assist fallback templates', () => {
+  it('answers model questions with the configured runtime model id', () => {
+    assert.equal(looksLikeModelQuestion('你是什么模型？'), true)
+    assert.equal(looksLikeModelQuestion('你是谁'), false)
+    const result = heuristicAssist('你是什么模型？')
+    assert.equal(result.title, '当前模型')
+    assert.match(result.answer, /销售 Copilot/)
+    assert.match(result.answer, /模型|规则/)
+  })
+
+  it('injects live model id into the system prompt', () => {
+    const prompt = buildGeneralAssistSystem({
+      modelId: 'deepseek-chat',
+      modelLabel: 'DeepSeek Chat',
+      llmEnabled: true,
+    })
+    assert.match(prompt, /modelId: deepseek-chat/)
+    assert.match(prompt, /modelLabel: DeepSeek Chat/)
+    assert.match(prompt, /什么模型/)
+  })
+
   it('routes hot-topic + 开场 questions to industry topics, not sales script', () => {
     const result = heuristicAssist(
       '帮我整理 3 条适合跟医院客户开场聊的医疗行业热点话题',
@@ -34,6 +56,22 @@ describe('general assist fallback templates', () => {
     const alt = heuristicAssist('帮我写一份跟进邮件')
     assert.ok(alt.emailDraft?.subject)
     assert.ok(alt.emailDraft?.body)
+  })
+
+  it('surfaces vision recognition when chat LLM falls back to heuristics', () => {
+    const enriched = [
+      '【附件识别结果】以下为视觉/文档解析接口的原始输出，请据此回答用户；不要另编与识别结果矛盾的内容：',
+      '- 测试.jpg（图片识别结果）：',
+      '这是梦莲湖（Moraine Lake），位于加拿大阿尔伯塔省班夫国家公园内，是著名的冰川湖。',
+      '',
+      '【用户原话】',
+      '这是什么？',
+    ].join('\n')
+    const result = heuristicAssist(enriched)
+    assert.equal(result.title, '图片识别')
+    assert.match(result.answer, /梦莲湖|Moraine Lake/)
+    assert.doesNotMatch(result.answer, /写话术\/邮件/)
+    assert.doesNotMatch(result.answer, /OpenAI/)
   })
 
   it('formats timeout and parse errors for steps/logs', () => {

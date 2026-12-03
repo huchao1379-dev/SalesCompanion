@@ -4,16 +4,17 @@
  */
 
 export const PROMPT_VERSIONS = {
-  intent: 'intent@v4',
-  clarify: 'clarify@v2',
+  intent: 'intent@v5',
+  clarify: 'clarify@v3',
   extract: 'extract@v2',
   accountProfile: 'accountProfile@v2',
   orderQuery: 'orderQuery@v2',
   workSummary: 'workSummary@v2',
   activityInsight: 'activityInsight@v1',
   opportunityInsight: 'opportunityInsight@v1',
-  generalAssist: 'generalAssist@v1',
+  generalAssist: 'generalAssist@v2',
   compose: 'compose@v1',
+  planner: 'planner@v2',
 } as const
 
 export type PromptAgentKey = keyof typeof PROMPT_VERSIONS
@@ -30,6 +31,7 @@ const AGENT_PROMPT_KEY: Record<string, PromptAgentKey> = {
   GeneralAssist: 'generalAssist',
   Orchestrator: 'compose',
   Compose: 'compose',
+  Planner: 'planner',
 }
 
 export function promptVersion(agent: PromptAgentKey | string): string {

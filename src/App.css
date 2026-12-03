@@ -31,7 +31,10 @@
   --cal-call: #22c55e;
   --cal-other: #94a3b8;
   --cal-email: #f97316;
+  --brand-teal: #14b8a6;
+  --brand-teal-ink: #0f766e;
   --dash-top-bg: #e8ecf2;
+  --selection: color-mix(in srgb, var(--brand-teal) 28%, white);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -93,6 +96,9 @@
   --blue-soft: #1a2740;
   --warn-soft: rgba(245, 200, 76, 0.22);
   --dash-top-bg: #1a2028;
+  --brand-teal: #2dd4bf;
+  --brand-teal-ink: #5eead4;
+  --selection: color-mix(in srgb, var(--brand-teal) 35%, #1a2028);
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.35);
   --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.45);
 }
@@ -161,8 +167,13 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--brand-teal, var(--green));
   outline-offset: 2px;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--text);
 }
 
 h1,

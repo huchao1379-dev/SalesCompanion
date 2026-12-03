@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 
-export type LlmSuccessMode = 'deepseek' | 'openai'
+export type LlmSuccessMode = 'deepseek' | 'openai' | 'zhipu'
+export type LlmChatProvider = LlmSuccessMode
 
 export type ToolCall = {
   id: string

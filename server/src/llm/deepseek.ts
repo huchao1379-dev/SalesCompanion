@@ -5,11 +5,13 @@ import {
   hasDeepSeek,
   hasLlm,
   hasOpenAI,
+  hasZhipu,
   llmSuccessMode,
 } from '../config.js'
 import { wrapLlmFetchError } from './errors.js'
 import { extractJsonObject, parseJsonLenient } from './jsonRepair.js'
 import * as openai from './openai.js'
+import * as zhipu from './zhipu.js'
 import type { ChatMessage, ChatTool, LlmSuccessMode, ToolCall } from './types.js'
 
 export type { ChatMessage, ChatTool, LlmSuccessMode, ToolCall }
@@ -107,6 +109,9 @@ export async function chatStructured<T>(params: {
   if (hasOpenAI()) {
     return openai.chatStructured(params)
   }
+  if (hasZhipu()) {
+    return zhipu.chatStructured(params)
+  }
 
   const messages: ChatMessage[] = [
     { role: 'system', content: params.system },
@@ -166,6 +171,9 @@ export async function chatWithTools(params: {
   if (hasOpenAI()) {
     return openai.chatWithTools(params)
   }
+  if (hasZhipu()) {
+    return zhipu.chatWithTools(params)
+  }
 
   const toolsByName = new Map(params.tools.map((tool) => [tool.name, tool]))
   const messages: ChatMessage[] = [
@@ -173,7 +181,7 @@ export async function chatWithTools(params: {
     { role: 'user', content: params.user },
   ]
   const toolResults: Array<{ name: string; result: unknown }> = []
-  const maxToolRounds = Math.max(1, Math.min(params.maxToolRounds ?? 3, 5))
+  const maxToolRounds = Math.max(1, Math.min(params.maxToolRounds ?? 3, 8))
 
   for (let round = 0; round <= maxToolRounds; round += 1) {
     const message = await requestCompletion(messages, {
@@ -227,4 +235,12 @@ export async function chatWithTools(params: {
   throw new Error('DeepSeek tool loop ended unexpectedly')
 }
 
-export { hasDeepSeek, hasLlm, hasOpenAI, llmSuccessMode, extractJsonObject, parseJsonLenient }
+export {
+  hasDeepSeek,
+  hasLlm,
+  hasOpenAI,
+  hasZhipu,
+  llmSuccessMode,
+  extractJsonObject,
+  parseJsonLenient,
+}

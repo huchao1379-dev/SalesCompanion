@@ -6,19 +6,29 @@ const CAPABILITY_CACHE_MS = 60_000
 export type LlmModelOption = {
   id: string
   label: string
+  provider?: 'deepseek' | 'openai' | 'zhipu'
 }
 
 type ApiHealth = {
   ok: boolean
   deepseek: boolean
   openai?: boolean
+  zhipu?: boolean
+  keys?: {
+    deepseek?: boolean
+    openai?: boolean
+    zhipu?: boolean
+  }
   llm?: boolean
   llmModel?: string
   llmModelLabel?: string
   llmModels?: LlmModelOption[]
   vision?: boolean
   visionModel?: string
-  aiProvider?: 'deepseek' | 'openai' | 'copilotstudio'
+  visionProvider?: 'openai' | 'zhipu' | 'custom'
+  aiProvider?: 'deepseek' | 'openai' | 'zhipu' | 'copilotstudio'
+  activeChatProvider?: 'deepseek' | 'openai' | 'zhipu' | null
+  activeChatProviderLabel?: string
   copilotstudio?: boolean
   dataverseMode: string
   promptVersion: string
@@ -40,7 +50,12 @@ type LlmModelSwitchResult = {
   ok: boolean
   llmModel: string
   llmModelLabel: string
+  llmProvider?: 'deepseek' | 'openai' | 'zhipu'
+  llmProviderLabel?: string
+  activeChatProvider?: 'deepseek' | 'openai' | 'zhipu' | null
   llmModels: LlmModelOption[]
+  vision?: boolean
+  visionModel?: string
 }
 
 export type IFlytekTtsResult = {
@@ -269,7 +284,7 @@ type InsightApiResponse = {
     actionType?: 'follow_up' | 'log_activity' | 'opportunity' | 'meeting' | 'material' | 'other'
   }>
   updatedAt: string
-  mode: 'deepseek' | 'openai' | 'heuristic' | 'copilotstudio'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'copilotstudio'
   agentName: string
   confidence?: number
 }
@@ -349,6 +364,7 @@ export const api = {
       locale?: string
       context?: Record<string, string>
       turnId?: string
+      llmModel?: string
       attachments?: Array<{ name: string; mimeType: string; dataBase64: string }>
     },
     init?: { signal?: AbortSignal },
@@ -364,6 +380,7 @@ export const api = {
       locale?: string
       context?: Record<string, string>
       turnId?: string
+      llmModel?: string
       attachments?: Array<{ name: string; mimeType: string; dataBase64: string }>
     },
     init?: { signal?: AbortSignal },

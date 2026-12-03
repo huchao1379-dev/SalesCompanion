@@ -79,7 +79,7 @@ export type OpportunityInsightResult = {
     crmUpdatedAt: string | null
   }
   updatedAt: string
-  mode: 'deepseek' | 'openai' | 'heuristic' | 'copilotstudio'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'copilotstudio'
   agentName: string
   visitCount: number
   missingFieldCount: number

@@ -29,13 +29,20 @@ export function formatLlmTransportError(error: unknown): string {
   if (/aborted|timeout|TimeoutError/i.test(blob)) {
     return '模型请求超时'
   }
-  if (/OpenAI HTTP|DeepSeek HTTP|OPENAI_UNAVAILABLE|DEEPSEEK_UNAVAILABLE/i.test(msg)) {
+  if (
+    /OpenAI HTTP|DeepSeek HTTP|Zhipu HTTP|OPENAI_UNAVAILABLE|DEEPSEEK_UNAVAILABLE|ZHIPU_UNAVAILABLE/i.test(
+      msg,
+    )
+  ) {
     return msg.slice(0, 160)
   }
   return msg.slice(0, 160)
 }
 
-export function wrapLlmFetchError(provider: 'OpenAI' | 'DeepSeek', error: unknown): Error {
+export function wrapLlmFetchError(
+  provider: 'OpenAI' | 'DeepSeek' | 'Zhipu',
+  error: unknown,
+): Error {
   if (error instanceof Error && /HTTP \d+|UNAVAILABLE/.test(error.message)) {
     return error
   }

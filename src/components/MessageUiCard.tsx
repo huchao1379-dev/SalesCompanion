@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import './MessageUiCard.css'
 import type {
   EmailDraftFields,
@@ -5,8 +6,21 @@ import type {
   MessageUiMetric,
   ReviewFinding,
 } from '../agents/types'
+import type { LlmModelOption } from '../api/client'
+import { AiSummaryContent } from './AiSummaryContent'
+import './AiSummaryModal.css'
 import { ContactCard } from './ContactCard'
 import { IconCalendar, IconChevronRight, IconPaperclip, IconSpark } from './DashIcons'
+import { ModelSwitcher } from './ModelSwitcher'
+
+export type MessageUiModelSwitchProps = {
+  modelId: string
+  modelLabel: string
+  models: LlmModelOption[]
+  switching?: boolean
+  disabled?: boolean
+  onSelect: (modelId: string) => void
+}
 
 type Props = {
   ui: MessageUiBlock
@@ -20,6 +34,8 @@ type Props = {
   onOpenEmailDraft?: (draft: EmailDraftFields) => void
   /** After cloud-flow send succeeds — hide draft card / edit action. */
   emailSent?: boolean
+  /** Optional in-card model switcher for「当前模型」identity replies. */
+  modelSwitch?: MessageUiModelSwitchProps
 }
 
 function splitMetrics(metrics: MessageUiMetric[] = []) {
@@ -169,6 +185,99 @@ function EmailDraftChip({
   )
 }
 
+function isModelIdentityUi(ui: MessageUiBlock) {
+  return ui.title === '当前模型'
+}
+
+function metricValue(
+  metrics: MessageUiMetric[] | undefined,
+  label: string,
+): string {
+  const hit = metrics?.find((item) => item.label === label)
+  return (hit?.value || '').trim()
+}
+
+function ModelIdentityCard({
+  ui,
+  modelSwitch,
+}: {
+  ui: MessageUiBlock
+  modelSwitch?: MessageUiModelSwitchProps
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const switcherRef = useRef<HTMLDivElement | null>(null)
+  const { primary, secondary } = splitMetrics(ui.metrics)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null
+      if (target && !switcherRef.current?.contains(target)) setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [menuOpen])
+  const displayName =
+    metricValue(ui.metrics, '显示名') ||
+    modelSwitch?.modelLabel ||
+    primary[0]?.value ||
+    '未知模型'
+  const provider =
+    metricValue(ui.metrics, '厂商') ||
+    metricValue(ui.metrics, 'provider') ||
+    secondary.find((item) => /厂商|provider/i.test(item.label))?.value ||
+    ''
+  const modelId =
+    metricValue(ui.metrics, 'modelId') ||
+    modelSwitch?.modelId ||
+    secondary.find((item) => /modelid/i.test(item.label))?.value ||
+    ''
+  const hintBullets =
+    ui.sections?.flatMap((section) => section.bullets.map((bullet) => bullet.text)) || []
+  const canSwitch = Boolean(modelSwitch && modelSwitch.models.length > 1 && !modelSwitch.disabled)
+
+  return (
+    <div className="msg-ui msg-ui--model-identity">
+      <p className="msg-ui__title">当前模型</p>
+      <div className="msg-ui__model-hero">
+        <div className="msg-ui__model-hero-copy">
+          <span className="msg-ui__model-name">{displayName}</span>
+          <span className="msg-ui__model-meta">
+            {provider ? <span className="msg-ui__model-provider">{provider}</span> : null}
+            {modelId ? <span className="msg-ui__model-id">{modelId}</span> : null}
+          </span>
+        </div>
+      </div>
+      {hintBullets.length > 0 ? (
+        <ul className="msg-ui__model-hints">
+          {hintBullets.slice(0, 2).map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      ) : null}
+      {canSwitch && modelSwitch ? (
+        <div className="msg-ui__model-switch" ref={switcherRef}>
+          <ModelSwitcher
+            className="msg-ui__model-switcher"
+            modelId={modelSwitch.modelId}
+            modelLabel={modelSwitch.modelLabel || displayName}
+            models={modelSwitch.models}
+            open={menuOpen}
+            switching={modelSwitch.switching}
+            disabled={modelSwitch.disabled}
+            compact={false}
+            onToggle={() => setMenuOpen((open) => !open)}
+            onSelect={(id) => {
+              setMenuOpen(false)
+              modelSwitch.onSelect(id)
+            }}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function MessageUiCard({
   ui,
   onOpenAccount,
@@ -177,6 +286,7 @@ export function MessageUiCard({
   onSendExample,
   onOpenEmailDraft,
   emailSent = false,
+  modelSwitch,
 }: Props) {
   const supported =
     ui.type === 'account_pulse' ||
@@ -206,6 +316,16 @@ export function MessageUiCard({
   const showEmailSend =
     Boolean(emailDraft && onOpenEmailDraft) &&
     Boolean(ui.actions?.some((a) => a.id === 'edit_send_email'))
+
+  if (ui.type === 'general_assist' && isModelIdentityUi(ui)) {
+    const hasIdentityBody =
+      primary.length > 0 ||
+      secondary.length > 0 ||
+      Boolean(ui.sections?.some((section) => section.bullets?.length)) ||
+      Boolean(modelSwitch?.modelId || modelSwitch?.modelLabel)
+    if (!hasIdentityBody) return null
+    return <ModelIdentityCard ui={ui} modelSwitch={modelSwitch} />
+  }
 
   if (ui.type === 'clarify') {
     return (
@@ -239,9 +359,26 @@ export function MessageUiCard({
   }
 
   if (ui.type === 'work_summary' || ui.type === 'general_assist') {
+    const answerBody = ui.body?.trim() || ''
+    const hasBody =
+      Boolean(answerBody) ||
+      primary.length > 0 ||
+      secondary.length > 0 ||
+      Boolean(ui.sections?.some((section) => section.bullets?.length)) ||
+      Boolean(followUps.length) ||
+      Boolean(emailDraft) ||
+      showEmailSend
+    // Title-only shells render as empty white boxes — skip them.
+    if (!hasBody) return null
+
     return (
-      <div className={`msg-ui msg-ui--${ui.type}`}>
+      <div className={`msg-ui msg-ui--${ui.type}${answerBody ? ' has-body' : ''}`}>
         {ui.title ? <p className="msg-ui__title">{ui.title}</p> : null}
+        {answerBody ? (
+          <div className="msg-ui__body">
+            <AiSummaryContent text={answerBody} />
+          </div>
+        ) : null}
         {primary.length || secondary.length ? (
           <>
             <MetricGrid metrics={primary} />
@@ -263,6 +400,7 @@ export function MessageUiCard({
             </button>
           </div>
         ) : null}
+        <FollowUpChips chips={followUps} onSendExample={onSendExample} />
       </div>
     )
   }

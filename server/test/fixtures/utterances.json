@@ -107,6 +107,27 @@
     "tags": ["clarify"]
   },
   {
+    "id": "ask-model-cn",
+    "utterance": "你是什么模型？",
+    "expectIntent": "general_assist",
+    "expectNeedsClarification": false,
+    "tags": ["general", "identity"]
+  },
+  {
+    "id": "ask-model-en",
+    "utterance": "what model are you",
+    "expectIntent": "general_assist",
+    "expectNeedsClarification": false,
+    "tags": ["general", "identity"]
+  },
+  {
+    "id": "who-are-you",
+    "utterance": "你是谁",
+    "expectIntent": "clarify",
+    "expectFocus": "greeting",
+    "tags": ["clarify", "identity"]
+  },
+  {
     "id": "capture-short",
     "utterance": "记一下：Hospital Alpha 对 A1 有兴趣，大概 8 台。",
     "expectIntent": "capture_visit",

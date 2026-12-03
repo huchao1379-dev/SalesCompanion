@@ -46,6 +46,7 @@ ${formatSkillsBlock()}
 8. 只有客户名、没有动作 → clarify，missingSlots=["action"]。
 9. 点名查询但客户无法唯一匹配 → clarify，missingSlots=["account"]。
 10. 能力询问 → clarify + focus="capability"；打招呼 → clarify + focus="greeting"。
+11. 用户问「什么模型 / 用哪个 AI / what model」→ general_assist（如实告知底层模型；不要走 clarify 自我介绍）。
 
 【置信度】0.9+ 明确；0.7-0.9 有合理推断；<0.7 必须 needsClarification=true。
 只输出 JSON：

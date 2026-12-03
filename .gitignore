@@ -18,6 +18,7 @@ dist-ssr
 !.env.example
 server/node_modules
 server/dist
+server/.llm-preference.json
 
 # Editor directories and files
 .vscode/*

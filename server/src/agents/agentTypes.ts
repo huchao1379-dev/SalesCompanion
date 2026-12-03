@@ -45,7 +45,7 @@ export type AgentContext = {
   history?: ConversationTurn[]
   /** Known account names/aliases from the active store, for extraction grounding. */
   knownAccounts?: Array<{ id: string; name: string; aliases?: string[] }>
-  modes: Set<'deepseek' | 'openai' | 'heuristic'>
+  modes: Set<'deepseek' | 'openai' | 'zhipu' | 'heuristic'>
 }
 
 export type AgentResult = {
@@ -56,7 +56,7 @@ export type AgentResult = {
   review?: ReviewFinding[]
   /** Stop remaining steps in a sequential pipeline. */
   halt?: boolean
-  mode?: 'deepseek' | 'openai' | 'heuristic'
+  mode?: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'
   /** When LLM path fails and agent returns heuristic, short reason for steps / logs. */
   fallbackReason?: string
 }

@@ -177,6 +177,8 @@ export type MessageUiBlock = {
     | 'review'
     | 'general_assist'
   title?: string
+  /** Main answer prose for general_assist / similar cards (rendered inside the UI card). */
+  body?: string
   metrics?: MessageUiMetric[]
   items?: MessageUiItem[]
   actions?: MessageUiAction[]
@@ -208,6 +210,16 @@ export type MessageUiBlock = {
   tone?: 'info' | 'warn' | 'success'
 }
 
+/** Client-side preview of a file the user sent in this bubble. */
+export type MessageAttachmentPreview = {
+  name: string
+  kind: 'image' | 'file'
+  mimeType: string
+  sizeLabel?: string
+  /** data: URL (or blob:) for inline image preview in the bubble. */
+  previewUrl?: string
+}
+
 export type AgentMessage = {
   id: string
   role: AgentRole
@@ -222,6 +234,8 @@ export type AgentMessage = {
   createdAt: string
   /** Optional rich UI payload rendered by the chat client. */
   ui?: MessageUiBlock
+  /** User-uploaded files shown in the bubble (images render inline). */
+  attachments?: MessageAttachmentPreview[]
   steps?: AgentStep[]
   /** When the assistant finished generating (distinct from createdAt / send time). */
   completedAt?: string
@@ -248,6 +262,8 @@ export type OrchestratorRequest = {
   turnId?: string
   /** Optional images / text files for this turn. */
   attachments?: OrchestratorAttachment[]
+  /** Client-selected chat model id for this turn (keeps UI switch in sync with API). */
+  llmModel?: string
 }
 
 export type WorkflowStepKind = 'log_visit' | 'update_opportunity' | 'schedule_followup'
@@ -331,7 +347,7 @@ export type OrchestratorResponse = {
   context: Record<string, string>
   latencyMs: number
   intent?: string
-  mode?: 'deepseek' | 'openai' | 'heuristic' | 'mixed' | 'copilotstudio'
+  mode?: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'mixed' | 'copilotstudio'
   degraded_reason?: string
   steps?: AgentStep[]
   workflow?: WorkflowRun

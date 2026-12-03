@@ -1,4 +1,4 @@
-import { activeLlmModelName, config, hasLlm } from './config.js'
+import { activeLlmModelName, config, hasLlm, resolveOrchestratorMode } from './config.js'
 import {
   mergeUtteranceWithAttachments,
   understandAttachments,
@@ -8,8 +8,17 @@ import { classifyIntent } from './agents/intent.js'
 import { ensureAgentsRegistered } from './agents/catalog.js'
 import { requireAgent } from './agents/registry.js'
 import { resolvePipeline } from './agents/pipelines.js'
-import { composeQueryAccountMessages } from './agents/compose.js'
+import {
+  composePlannerMultiSkillMessages,
+  composeQueryAccountMessages,
+} from './agents/compose.js'
 import { promptVersion } from './agents/prompts/index.js'
+import { selectAutonomousMessages } from './agents/planner/selectMessages.js'
+import {
+  messageFromPlannerFinal,
+  plannerPromptVersion,
+  runPlanner,
+} from './agents/planner/index.js'
 import type {
   AgentContext,
   AgentResult,
@@ -466,13 +475,38 @@ async function buildContext(req: OrchestratorRequest, intent: Intent, history: C
       name: account.name,
       aliases: AGENT_ALIASES[account.name] || [account.externalKey.split(/[-_]/).at(-1) || ''],
     })),
-    modes: new Set<'deepseek' | 'openai' | 'heuristic'>(),
+    modes: new Set<'deepseek' | 'openai' | 'zhipu' | 'heuristic'>(),
   }
   return ctx
 }
 
-export async function orchestrate(req: OrchestratorRequest): Promise<OrchestratorResponse> {
-  ensureAgentsRegistered()
+type TurnPrep = {
+  utterance: string
+  effectiveUtterance: string
+  sessionKey?: string
+  history: ConversationTurn[]
+  previousMessages: unknown[]
+  memory: Record<string, string>
+  enrichedReq: OrchestratorRequest
+  attachmentUnderstanding: Awaited<ReturnType<typeof understandAttachments>>
+  attachmentStarted: number
+  startedAt: number
+}
+
+type TurnResult = {
+  ctx: AgentContext
+  intent: Intent
+  messages: AgentMessage[]
+  drafts: DraftPayload[]
+  steps: AgentStep[]
+  workflow?: WorkflowRun
+  pipelineError?: unknown
+  intentLlmError?: string
+  path: 'autonomous' | 'legacy'
+  usedTools?: string[]
+}
+
+async function prepareTurn(req: OrchestratorRequest): Promise<TurnPrep> {
   const startedAt = performance.now()
   const utterance = req.utterance.trim()
   const sessionKey = req.context?.conversationId || req.context?.sessionKey
@@ -501,16 +535,72 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     }
   }
 
-  // Server-side Shared Memory wins over client-supplied context.
   const memory: Record<string, string> = { ...(req.context || {}), ...serverMemory }
-
   const attachmentStarted = performance.now()
-  const attachmentUnderstanding = await understandAttachments(req.attachments)
+  const attachmentUnderstanding = await understandAttachments(req.attachments, {
+    userQuestion: utterance,
+  })
   const effectiveUtterance = mergeUtteranceWithAttachments(utterance, attachmentUnderstanding)
   const enrichedReq: OrchestratorRequest = { ...req, utterance: effectiveUtterance }
 
+  return {
+    utterance,
+    effectiveUtterance,
+    sessionKey,
+    history,
+    previousMessages,
+    memory,
+    enrichedReq,
+    attachmentUnderstanding,
+    attachmentStarted,
+    startedAt,
+  }
+}
+
+function pushAttachmentStep(
+  prep: TurnPrep,
+  req: OrchestratorRequest,
+  steps: AgentStep[],
+) {
+  if (!req.attachments?.length) return
+  steps.push({
+    agentId: 'AttachmentUnderstand',
+    agentName: '附件理解',
+    status: prep.attachmentUnderstanding.visionDegraded ? 'fallback' : 'ok',
+    latencyMs: Math.round(performance.now() - prep.attachmentStarted),
+    summary:
+      prep.attachmentUnderstanding.summaries.join('；').slice(0, 160) || '已接收附件',
+  })
+}
+
+function mountCaptureWorkflow(
+  ctx: AgentContext,
+  sessionKey: string | undefined,
+  bagDrafts: DraftPayload[],
+): { drafts: DraftPayload[]; workflow?: WorkflowRun; messages: AgentMessage[] } {
+  let drafts = bagDrafts
+  let workflow: WorkflowRun | undefined
+  if (ctx.state.activity && sessionKey) {
+    workflow = createVisitFollowupWorkflow({
+      conversationId: sessionKey,
+      activity: ctx.state.activity,
+      extracted: ctx.state.extracted,
+    })
+    drafts = bagDrafts.filter((draft) => draft.kind === 'activity')
+    Object.assign(ctx.memory, writeActiveWorkflow(ctx.memory, workflow))
+  }
+  const composite = synthesizeVisitComposite(ctx, workflow)
+  return {
+    drafts,
+    workflow,
+    messages: composite.length ? composite : [],
+  }
+}
+
+/** IntentRouter + fixed pipelines (offline / failure / ORCHESTRATOR_MODE=legacy). */
+async function runLegacyTurn(prep: TurnPrep, req: OrchestratorRequest): Promise<TurnResult> {
+  const { utterance, effectiveUtterance, sessionKey, history, memory, enrichedReq } = prep
   const intentStarted = performance.now()
-  // IntentRouter is skill-catalog + LLM first; hardMatch / memory refine live inside classifyIntent.
   const intentResult = await classifyIntent(effectiveUtterance, {
     history,
     memory,
@@ -520,19 +610,10 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     })),
   })
   const intent = intentResult.intent
-
   const ctx = await buildContext(enrichedReq, intent, history, memory)
   ctx.modes.add(intentResult.mode)
   const steps: AgentStep[] = []
-  if (req.attachments?.length) {
-    steps.push({
-      agentId: 'AttachmentUnderstand',
-      agentName: '附件理解',
-      status: attachmentUnderstanding.visionDegraded ? 'fallback' : 'ok',
-      latencyMs: Math.round(performance.now() - attachmentStarted),
-      summary: attachmentUnderstanding.summaries.join('；').slice(0, 160) || '已接收附件',
-    })
-  }
+  pushAttachmentStep(prep, req, steps)
   steps.push({
     agentId: 'IntentRouter',
     agentName: '意图路由',
@@ -563,8 +644,6 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
   let workflow: WorkflowRun | undefined
   let pipelineError: unknown
 
-  // Prefer running domain agents. Clarify only for true clarify intents,
-  // capability/greeting, or queries that lack both utterance cues and memory.
   const missingAccount =
     intentResult.missingSlots.includes('account') &&
     !memory.accountId &&
@@ -633,18 +712,10 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
             : await runSequential(pipeline.agents, ctx, steps)
         drafts = bag.drafts
         if (intent === 'capture_visit') {
-          if (ctx.state.activity && sessionKey) {
-            workflow = createVisitFollowupWorkflow({
-              conversationId: sessionKey,
-              activity: ctx.state.activity,
-              extracted: ctx.state.extracted,
-            })
-            // Initial turn only returns step-1 activity draft; opportunity waits for confirm.
-            drafts = bag.drafts.filter((draft) => draft.kind === 'activity')
-            Object.assign(ctx.memory, writeActiveWorkflow(ctx.memory, workflow))
-          }
-          const composite = synthesizeVisitComposite(ctx, workflow)
-          messages = composite.length ? composite : bag.messages
+          const mounted = mountCaptureWorkflow(ctx, sessionKey, bag.drafts)
+          drafts = mounted.drafts
+          workflow = mounted.workflow
+          messages = mounted.messages.length ? mounted.messages : bag.messages
         } else if (intent === 'query_account') {
           const composed = await composeQueryAccountMessages(bag.messages, ctx)
           ctx.modes.add(composed.mode)
@@ -677,6 +748,152 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
       }
     }
   }
+
+  return {
+    ctx,
+    intent,
+    messages,
+    drafts,
+    steps,
+    workflow,
+    pipelineError,
+    intentLlmError: intentResult.llmError,
+    path: 'legacy',
+  }
+}
+
+/** Planner tool-loop; caller falls back to legacy when ok=false or empty. */
+async function runAutonomousTurn(prep: TurnPrep, req: OrchestratorRequest): Promise<TurnResult | null> {
+  const { effectiveUtterance, sessionKey, history, memory, enrichedReq, attachmentUnderstanding } =
+    prep
+  const ctx = await buildContext(enrichedReq, 'general_assist', history, memory)
+  const steps: AgentStep[] = []
+  pushAttachmentStep(prep, req, steps)
+
+  const plannerResult = await runPlanner({
+    ctx,
+    attachmentsSummary: attachmentUnderstanding.summaries.join('；').slice(0, 400) || undefined,
+  })
+
+  await safeLog({
+    sessionId: sessionKey,
+    agentName: 'Planner',
+    inputSummary: effectiveUtterance.slice(0, 500),
+    outputEnvelope: JSON.stringify(
+      plannerResult.ok
+        ? {
+            intent: plannerResult.intent,
+            usedTools: plannerResult.bag.usedTools,
+            drafts: plannerResult.bag.drafts.length,
+            final: plannerResult.final.answer.slice(0, 240),
+          }
+        : { error: plannerResult.error },
+    ),
+    latencyMs: plannerResult.plannerLatencyMs,
+    success: plannerResult.ok,
+    confidence: plannerResult.ok ? plannerResult.final.confidence : undefined,
+    promptVersion: plannerPromptVersion(),
+    modelName: hasLlm() ? activeLlmModelName() : 'heuristic',
+    fallbackReason: plannerResult.ok ? undefined : plannerResult.error,
+    errorMessage: plannerResult.ok ? undefined : plannerResult.error,
+    errorCode: plannerResult.ok ? undefined : 'PLANNER_FAILED',
+  })
+
+  if (!plannerResult.ok) {
+    steps.push(...plannerResult.steps)
+    return null
+  }
+
+  steps.push(...plannerResult.steps)
+  const { bag, final, intent } = plannerResult
+  const mounted =
+    intent === 'capture_visit' || bag.captureRan
+      ? mountCaptureWorkflow(ctx, sessionKey, bag.drafts)
+      : undefined
+
+  const selected = selectAutonomousMessages({
+    bag,
+    final,
+    intent,
+    mounted,
+  })
+
+  let messages = selected.messages
+  let drafts = selected.drafts
+  let workflow = selected.workflow
+
+  if (selected.needsAccountCompose && messages.length) {
+    const composed = await composeQueryAccountMessages(messages, ctx)
+    ctx.modes.add(composed.mode)
+    steps.push({
+      agentId: 'Compose',
+      agentName: '回复合成',
+      status: composed.mode === 'heuristic' && hasLlm() ? 'fallback' : 'ok',
+      latencyMs: 0,
+      summary: composed.messages[0]?.content.slice(0, 80),
+    })
+    messages = enrichAccountFollowUps(composed.messages, ctx)
+  } else if (selected.needsMultiSkillCompose && messages.length) {
+    const composed = await composePlannerMultiSkillMessages({
+      messages,
+      utterance: effectiveUtterance,
+      plannerAnswer: final.answer,
+      followUps: final.followUps,
+      usedTools: bag.usedTools,
+    })
+    ctx.modes.add(composed.mode)
+    steps.push({
+      agentId: 'Compose',
+      agentName: '回复合成',
+      status: composed.mode === 'heuristic' && hasLlm() ? 'fallback' : 'ok',
+      latencyMs: 0,
+      summary: composed.messages[0]?.content.slice(0, 80),
+    })
+    messages = composed.messages
+  }
+
+  if (!messages.length && final.answer) {
+    messages = [messageFromPlannerFinal(final, intent, bag.usedTools)]
+  }
+
+  return {
+    ctx,
+    intent,
+    messages,
+    drafts,
+    steps,
+    workflow,
+    path: 'autonomous',
+    usedTools: bag.usedTools,
+  }
+}
+
+export async function orchestrate(req: OrchestratorRequest): Promise<OrchestratorResponse> {
+  ensureAgentsRegistered()
+  const prep = await prepareTurn(req)
+  const modeSetting = resolveOrchestratorMode()
+
+  let turn: TurnResult
+  let plannerFallbackReason: string | undefined
+
+  if (modeSetting === 'autonomous') {
+    const autonomous = await runAutonomousTurn(prep, req)
+    if (autonomous && (autonomous.messages.length > 0 || autonomous.drafts.length > 0)) {
+      turn = autonomous
+    } else {
+      plannerFallbackReason = 'Planner 失败或空结果，已回落 Intent+Pipeline'
+      turn = await runLegacyTurn(prep, req)
+      // Keep Planner error steps (if any) ahead of legacy for observability.
+      if (autonomous?.steps.length) {
+        turn.steps = [...autonomous.steps, ...turn.steps]
+      }
+    }
+  } else {
+    turn = await runLegacyTurn(prep, req)
+  }
+
+  let { ctx, intent, messages, drafts, steps, workflow, pipelineError, intentLlmError } = turn
+  const { utterance, sessionKey, previousMessages, attachmentUnderstanding, startedAt } = prep
 
   if (!messages.length && drafts.length === 0) {
     messages = [
@@ -725,7 +942,7 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
 
   const latencyMs = Math.round(performance.now() - startedAt)
   const modes = ctx.modes
-  const usedLlm = modes.has('deepseek') || modes.has('openai')
+  const usedLlm = modes.has('deepseek') || modes.has('openai') || modes.has('zhipu')
   const mode: OrchestratorResponse['mode'] = !hasLlm()
     ? 'heuristic'
     : usedLlm && modes.has('heuristic')
@@ -734,16 +951,22 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
         ? 'heuristic'
         : modes.has('openai')
           ? 'openai'
-          : 'deepseek'
+          : modes.has('zhipu')
+            ? 'zhipu'
+            : 'deepseek'
   const fallbackSteps = steps.filter((step) => step.status === 'fallback' || step.status === 'error')
   const llmFailureDetail = [
-    intentResult.llmError,
+    intentLlmError,
+    plannerFallbackReason,
     ...fallbackSteps.map((step) => step.errorCode).filter(Boolean),
-  ].find((text) => Boolean(text && /连接|超时|不可达|HTTP|OpenAI|DeepSeek|网关|代理/.test(text)))
+  ].find((text) =>
+    Boolean(text && /连接|超时|不可达|HTTP|OpenAI|DeepSeek|Zhipu|智谱|网关|代理|Planner/.test(text)),
+  )
   const degradedParts = [
-    llmFailureDetail
+    plannerFallbackReason,
+    llmFailureDetail && !plannerFallbackReason
       ? `模型调用失败已规则兜底：${llmFailureDetail}`
-      : fallbackSteps.length
+      : fallbackSteps.length && !plannerFallbackReason
         ? `部分步骤降级：${fallbackSteps.map((step) => step.agentName).join('、')}`
         : '',
     attachmentUnderstanding.visionDegraded
@@ -757,19 +980,22 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     agentName: 'Orchestrator',
     inputSummary: utterance.slice(0, 500),
     outputEnvelope: JSON.stringify({
+      path: turn.path,
+      orchestratorMode: modeSetting,
       intent,
-      pipeline: resolvePipeline(intent)?.agents ?? [],
+      pipeline: turn.path === 'legacy' ? resolvePipeline(intent)?.agents ?? [] : ['Planner'],
       drafts: drafts.length,
       messages: messages.length,
       steps: steps.map((step) => `${step.agentId}:${step.status}`),
       error: pipelineError instanceof Error ? pipelineError.message : undefined,
+      plannerFallbackReason,
     }),
     latencyMs,
     success: !pipelineError,
     confidence: messages[0]?.confidence,
     errorMessage: pipelineError instanceof Error ? pipelineError.message : undefined,
     errorCode: pipelineError ? 'PIPELINE_FAILED' : undefined,
-    promptVersion: config.promptVersion,
+    promptVersion: turn.path === 'autonomous' ? plannerPromptVersion() : config.promptVersion,
     modelName: hasLlm() ? activeLlmModelName() : 'heuristic',
     fallbackReason: degradedReason,
   })
@@ -807,5 +1033,8 @@ export async function orchestrate(req: OrchestratorRequest): Promise<Orchestrato
     degraded_reason: degradedReason,
     steps,
     workflow,
+    path: turn.path,
+    usedTools: turn.usedTools,
+    orchestratorMode: modeSetting,
   }
 }

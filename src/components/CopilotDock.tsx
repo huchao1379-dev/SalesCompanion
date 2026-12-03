@@ -95,7 +95,7 @@ export function CopilotDock({
         ref={fileInputRef}
         type="file"
         hidden
-        accept="image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.md"
+        accept="image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.md,.rtf,.json"
         multiple
         onChange={(e) => {
           const names = Array.from(e.target.files || [])

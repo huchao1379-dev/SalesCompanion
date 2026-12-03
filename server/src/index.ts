@@ -2,14 +2,17 @@ import cors from 'cors'
 import express from 'express'
 import http from 'node:http'
 import {
+  activeChatProvider,
   activeLlmModelName,
   config,
-  hasDeepSeek,
+  hasDeepSeekKey,
   hasIFlytek,
-  hasLlm,
-  hasOpenAI,
+  hasOpenAIKey,
   hasVisionModel,
+  hasZhipu,
+  hasZhipuKey,
   resolveSpeechProvider,
+  resolveVisionConfig,
 } from './config.js'
 import { apiRouter } from './routes/api.js'
 import { attachIFlytekIatProxy } from './speech/iflytekProxy.js'
@@ -33,20 +36,20 @@ attachIFlytekIatProxy(server)
 
 server.listen(config.port, config.host, () => {
   console.log(`[SalesCompanion API] http://${config.host}:${config.port}`)
-  console.log(`  AI provider: ${config.aiProvider}`)
-  if (config.aiProvider === 'openai') {
-    console.log(
-      `  OpenAI: ${hasOpenAI() ? 'ON (' + activeLlmModelName() + ')' : 'OFF → heuristic fallback'}`,
-    )
-  } else if (config.aiProvider === 'deepseek') {
-    console.log(
-      `  DeepSeek: ${hasDeepSeek() ? 'ON (' + config.deepseekModel + ')' : 'OFF → heuristic fallback'}`,
-    )
-  } else {
-    console.log(`  LLM chat: ${hasLlm() ? 'ON (' + activeLlmModelName() + ')' : 'OFF'}`)
-  }
+  console.log(`  AI provider (env): ${config.aiProvider}`)
+  const active = activeChatProvider()
   console.log(
-    `  Vision: ${hasVisionModel() ? 'ON (' + config.visionModel + ')' : 'OFF → image attachments text-only notice'}`,
+    `  Active chat: ${active ? `${active} (${activeLlmModelName()})` : 'OFF → heuristic fallback'}`,
+  )
+  console.log(
+    `  Keys: DeepSeek=${hasDeepSeekKey() ? 'yes' : 'no'} OpenAI=${hasOpenAIKey() ? 'yes' : 'no'} Zhipu=${hasZhipuKey() ? 'yes' : 'no'}`,
+  )
+  if (hasZhipu()) {
+    console.log(`  Zhipu endpoint: ${config.zhipuBaseUrl}/chat/completions`)
+  }
+  const vision = resolveVisionConfig()
+  console.log(
+    `  Vision: ${hasVisionModel() && vision ? `ON (${vision.model} @ ${vision.baseUrl})` : 'OFF → image attachments text-only notice'}`,
   )
   console.log(
     `  Speech: ${resolveSpeechProvider()}${hasIFlytek() ? ' (讯飞已配置 + WSS 代理)' : ' (未配置讯飞 → Web Speech / 启发式)'}`,

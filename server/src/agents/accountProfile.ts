@@ -59,6 +59,7 @@ export type AccountProfileData = {
       | 'stage'
       | 'amount'
       | 'currencyCode'
+      | 'closeDate'
       | 'updatedAt'
       | 'createdAt'
       | 'isSeed'

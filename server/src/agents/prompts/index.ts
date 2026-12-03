@@ -24,4 +24,6 @@ export { WORK_SUMMARY_SYSTEM } from './workSummary.js'
 export {
   GENERAL_ASSIST_SYSTEM,
   GENERAL_ASSIST_TOOL_ADDENDUM,
+  buildGeneralAssistSystem,
 } from './generalAssist.js'
+export type { GeneralAssistModelInfo } from './generalAssist.js'

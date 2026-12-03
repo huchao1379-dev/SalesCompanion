@@ -32,7 +32,7 @@ function compactHistory(history: ConversationTurn[] = []) {
 export async function extractVisit(
   utterance: string,
   options: ExtractOptions = {},
-): Promise<{ extracted: ExtractedVisit; mode: 'deepseek' | 'openai' | 'heuristic' }> {
+): Promise<{ extracted: ExtractedVisit; mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' }> {
   const now = options.now ?? new Date()
   if (hasLlm()) {
     try {

@@ -9,6 +9,33 @@
   max-width: 100%;
 }
 
+.msg-ui--general_assist.has-body,
+.msg-ui--work_summary.has-body {
+  margin-top: 0.15rem;
+  padding: 0.9rem 1rem 0.95rem;
+  border-radius: 16px;
+  border: 1px solid rgba(17, 24, 39, 0.06);
+  background: #fff;
+  box-shadow:
+    0 8px 22px rgba(15, 23, 42, 0.05),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.msg-ui__body {
+  min-width: 0;
+}
+
+.msg-ui__body .ai-summary-content {
+  margin: 0;
+}
+
+:root[data-theme='dark'] .msg-ui--general_assist.has-body,
+:root[data-theme='dark'] .msg-ui--work_summary.has-body {
+  background: var(--surface-solid, #1f2937);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
 /* Account pulse — sales analysis card */
 .msg-ui--pulse-wrap {
   margin-top: 0.55rem;
@@ -283,6 +310,109 @@
   font-weight: 750;
   letter-spacing: 0.02em;
   color: #64748b;
+}
+
+.msg-ui--model-identity {
+  gap: 0.7rem;
+}
+
+.msg-ui__model-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 0.9rem;
+  border-radius: 14px;
+  background: #f3f5f4;
+  border: 1px solid rgba(17, 24, 39, 0.05);
+}
+
+.msg-ui__model-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.msg-ui__model-name {
+  font-size: 1.02rem;
+  font-weight: 780;
+  line-height: 1.25;
+  color: #111827;
+  overflow-wrap: anywhere;
+}
+
+.msg-ui__model-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  min-width: 0;
+}
+
+.msg-ui__model-provider {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 750;
+  color: #1a634e;
+  background: rgba(26, 99, 78, 0.1);
+}
+
+.msg-ui__model-id {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #6b7280;
+  overflow-wrap: anywhere;
+}
+
+.msg-ui__model-hints {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.msg-ui__model-hints li {
+  position: relative;
+  padding-left: 0.85rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #4b5563;
+}
+
+.msg-ui__model-hints li::before {
+  content: '';
+  position: absolute;
+  left: 0.15rem;
+  top: 0.55em;
+  width: 0.28rem;
+  height: 0.28rem;
+  border-radius: 999px;
+  background: #94a3b8;
+}
+
+.msg-ui__model-switch {
+  position: relative;
+  z-index: 2;
+}
+
+:root[data-theme='dark'] .msg-ui__model-hero {
+  background: var(--surface-muted);
+  border-color: var(--line);
+}
+
+:root[data-theme='dark'] .msg-ui__model-name {
+  color: var(--text);
+}
+
+:root[data-theme='dark'] .msg-ui__model-id,
+:root[data-theme='dark'] .msg-ui__model-hints li {
+  color: var(--muted);
 }
 
 .msg-ui__metrics--primary {

@@ -3,6 +3,7 @@ import { formatLlmTransportError } from '../llm/errors.js'
 import { intentOutputSchema } from '../llm/schemas.js'
 import type { Intent } from '../types.js'
 import type { ConversationTurn } from './agentTypes.js'
+import { looksLikeModelQuestion } from './modelQuestion.js'
 import { buildIntentSystem } from './prompts/intent.js'
 import { findHardMatchSkill, routableIntents, skillsForRouterPrompt } from './skills.js'
 import { nowIsoInZone } from '../util/datetime.js'
@@ -19,7 +20,7 @@ export type IntentFocus = 'capability' | 'greeting' | 'missing_info' | 'ambiguou
 export type IntentClassification = {
   intent: Intent
   confidence: number
-  mode: 'deepseek' | 'openai' | 'heuristic'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'
   reason?: string
   needsClarification: boolean
   missingSlots: string[]
@@ -183,8 +184,13 @@ function heuristicIntent(utterance: string, options: IntentOptions): Omit<Intent
     return result(hard.intent, 0.94, `技能护栏：${hard.name}`, false, [], 'none')
   }
 
+  // Before identity / greeting: “你是什么模型” must not match bare「你是什么」.
+  if (looksLikeModelQuestion(text)) {
+    return result('general_assist', 0.95, '询问底层模型', false, [], 'none')
+  }
+
   if (
-    /你是谁|你叫什么|介绍一下你自己|你是什么|who are you|what are you/i.test(text)
+    /你是谁|你叫什么|介绍一下你自己|你是什么(?!模型)|who are you|what are you/i.test(text)
   ) {
     return result('clarify', 0.93, '自我介绍', false, [], 'greeting')
   }

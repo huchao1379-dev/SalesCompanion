@@ -1,18 +1,27 @@
 import { Router } from 'express'
 import {
+  activeChatProvider,
   activeLlmModelLabel,
   activeLlmModelName,
+  chatProviderLabel,
   config,
   hasCopilotStudioConfig,
   hasDeepSeek,
+  hasDeepSeekKey,
   hasIFlytek,
   hasLlm,
   hasOpenAI,
+  hasOpenAIKey,
   hasVisionModel,
+  hasZhipu,
+  hasZhipuKey,
   hasWebFetch,
   hasWebSearch,
   listAvailableLlmModels,
+  resolveOrchestratorMode,
   resolveSpeechProvider,
+  resolveVisionConfig,
+  applyClientLlmModel,
   setActiveLlmModel,
 } from '../config.js'
 import { issueIFlytekIatTicket } from '../speech/iflytek.js'
@@ -40,11 +49,15 @@ function normalizeAttachments(raw: unknown): OrchestratorAttachment[] {
   if (!Array.isArray(raw)) return []
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-    .map((item) => ({
-      name: String(item.name || 'attachment').slice(0, 120),
-      mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 80),
-      dataBase64: String(item.dataBase64 || ''),
-    }))
+    .map((item) => {
+      const name = String(item.name || 'attachment').slice(0, 120)
+      const mimeType = String(item.mimeType || 'application/octet-stream').slice(0, 80)
+      return {
+        name,
+        mimeType,
+        dataBase64: String(item.dataBase64 || ''),
+      }
+    })
     .filter((item) => item.dataBase64.length > 0)
     .slice(0, 5)
 }
@@ -66,19 +79,39 @@ apiRouter.get('/health', async (_req, res) => {
       error instanceof Error ? error.message : error,
     )
   }
+  const vision = resolveVisionConfig()
+  const activeProvider = activeChatProvider()
   res.json({
     ok: true,
     aiProvider: config.aiProvider,
+    activeChatProvider: activeProvider,
+    activeChatProviderLabel: chatProviderLabel(activeProvider),
     deepseek: hasDeepSeek(),
     openai: hasOpenAI(),
+    zhipu: hasZhipu(),
+    keys: {
+      deepseek: hasDeepSeekKey(),
+      openai: hasOpenAIKey(),
+      zhipu: hasZhipuKey(),
+    },
     llm: hasLlm(),
     llmModel: hasLlm() ? activeLlmModelName() : undefined,
     llmModelLabel: activeLlmModelLabel(),
     llmModels: listAvailableLlmModels(),
     /** Key/config present — does not prove api.openai.com is reachable from this host. */
     llmConfigured: hasLlm(),
+    /** Effective path: autonomous requires LLM; ORCHESTRATOR_MODE=legacy forces Intent+Pipeline. */
+    orchestratorMode: resolveOrchestratorMode(),
+    orchestratorModeConfig: config.orchestratorMode,
     vision: hasVisionModel(),
-    visionModel: hasVisionModel() ? config.visionModel : undefined,
+    visionModel: vision?.model,
+    visionProvider: vision
+      ? /bigmodel|zhipu/i.test(vision.baseUrl)
+        ? 'zhipu'
+        : /openai|azure/i.test(vision.baseUrl)
+          ? 'openai'
+          : 'custom'
+      : undefined,
     copilotstudio: hasCopilotStudioConfig(),
     dataverseRemote: repository.mode === 'dataverse-webapi',
     dataverseMode: repository.mode,
@@ -88,9 +121,11 @@ apiRouter.get('/health', async (_req, res) => {
     agents: catalog.agents.length,
     skills: catalog.skills.length,
     note:
-      config.aiProvider === 'openai' && hasOpenAI()
-        ? 'openai=true 表示已配置 Key；若聊天仍规则兜底，多为无法访问 OPENAI_BASE_URL（需代理/网关）。'
-        : undefined,
+      hasOpenAI()
+        ? 'openai=true 表示当前选用 OpenAI；若聊天仍规则兜底，多为无法访问 OPENAI_BASE_URL（需代理/网关）。配置了多个厂商 Key 时可在聊天头切换模型，无需改 AI_PROVIDER。'
+        : hasZhipu()
+          ? 'zhipu=true 表示当前选用智谱 GLM。配置了多个厂商 Key 时可在聊天头切换模型，无需改 AI_PROVIDER。'
+          : undefined,
     speechProvider: resolveSpeechProvider(),
     iflytek: hasIFlytek(),
     /** 听写 + 合成共用密钥；合成需在控制台开通「在线语音合成」。 */
@@ -107,9 +142,9 @@ apiRouter.get('/health', async (_req, res) => {
   })
 })
 
-/** Switch the active chat LLM model for this server process (in-memory). */
+/** Switch the active chat LLM model/provider for this server process (in-memory). */
 apiRouter.put('/llm/model', (req, res) => {
-  if (!hasLlm()) {
+  if (listAvailableLlmModels().length === 0) {
     res.status(503).json({ error: 'LLM_UNAVAILABLE', detail: '当前未配置可用的 LLM' })
     return
   }
@@ -120,11 +155,17 @@ apiRouter.put('/llm/model', (req, res) => {
   }
   try {
     const selected = setActiveLlmModel(model)
+    const vision = resolveVisionConfig()
     res.json({
       ok: true,
       llmModel: selected.id,
       llmModelLabel: selected.label,
+      llmProvider: selected.provider,
+      llmProviderLabel: chatProviderLabel(selected.provider),
+      activeChatProvider: activeChatProvider(),
       llmModels: listAvailableLlmModels(),
+      vision: hasVisionModel(),
+      visionModel: vision?.model,
     })
   } catch {
     res.status(400).json({
@@ -208,12 +249,17 @@ async function handleOrchestrate(req: import('express').Request, res: import('ex
       res.status(400).json({ error: 'utterance or attachments required' })
       return
     }
+    const llmModel =
+      typeof req.body?.llmModel === 'string' ? req.body.llmModel.trim().slice(0, 80) : undefined
+    // Keep chat provider aligned with the header picker even after API restarts.
+    if (llmModel) applyClientLlmModel(llmModel)
     const payload = {
       utterance: utterance || '请根据附件内容协助处理',
       locale: req.body?.locale,
       context: req.body?.context,
       turnId: typeof req.body?.turnId === 'string' ? req.body.turnId.slice(0, 100) : undefined,
       attachments: attachments.length ? attachments : undefined,
+      llmModel: llmModel || undefined,
     }
     const result = useCopilotStudio
       ? await copilotStudioOrchestrate(payload)

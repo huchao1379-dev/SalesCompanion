@@ -52,7 +52,7 @@ export type ActivityInsightView = {
   actions: InsightAction[]
   evidence: InsightEvidence
   updatedAt: string
-  mode: 'deepseek' | 'openai' | 'heuristic' | 'copilotstudio'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic' | 'copilotstudio'
   agentName: string
   opportunityCount: number
   visitCount: number
@@ -181,7 +181,10 @@ function normalizeInsight(raw: InsightPayloadInput): ActivityInsightView {
     },
     updatedAt: raw.updatedAt || new Date().toISOString(),
     mode:
-      raw.mode === 'deepseek' || raw.mode === 'openai' || raw.mode === 'copilotstudio'
+      raw.mode === 'deepseek' ||
+      raw.mode === 'openai' ||
+      raw.mode === 'zhipu' ||
+      raw.mode === 'copilotstudio'
         ? raw.mode
         : 'heuristic',
     agentName: raw.agentName || '活动洞察 Agent',

@@ -2,6 +2,7 @@ import { ApiRequestError } from '../../api/client'
 import type {
   AgentMessage,
   DraftPayload,
+  MessageAttachmentPreview,
   MessageFailureKind,
   MessageUiBlock,
   OrchestratorAttachment,
@@ -19,9 +20,39 @@ export type PendingAttachment = {
 }
 
 export const ATTACH_ACCEPT =
-  'image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.md'
+  'image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.md,.rtf,.json'
 export const ATTACH_MAX_COUNT = 5
 export const ATTACH_MAX_BYTES = 10 * 1024 * 1024
+
+const MIME_BY_EXT: Record<string, string> = {
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  json: 'application/json',
+  log: 'text/plain',
+  rtf: 'application/rtf',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  doc: 'application/msword',
+  xls: 'application/vnd.ms-excel',
+  ppt: 'application/vnd.ms-powerpoint',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+}
+
+/** Prefer File.type; fall back to extension (Windows often leaves type empty). */
+export function guessAttachmentMime(file: File): string {
+  const typed = (file.type || '').trim().toLowerCase()
+  if (typed && typed !== 'application/octet-stream') return typed
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name.trim())?.[1]?.toLowerCase() || ''
+  return MIME_BY_EXT[ext] || typed || 'application/octet-stream'
+}
 /** Fallback display only when envelope lacks agent_name — never mask a real agent. */
 export const BOT_NAME = '销售智能体'
 export const MODEL_FALLBACK_LABEL = '规则模式'
@@ -175,9 +206,12 @@ export async function toOrchestratorAttachments(
   const out: OrchestratorAttachment[] = []
   for (const item of list) {
     try {
+      const mimeType =
+        guessAttachmentMime(item.file) ||
+        (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream')
       out.push({
         name: item.name,
-        mimeType: item.file.type || (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream'),
+        mimeType,
         dataBase64: await fileToBase64(item.file),
       })
     } catch {
@@ -185,6 +219,34 @@ export async function toOrchestratorAttachments(
     }
   }
   return out
+}
+
+/** Build bubble previews; reuse API payloads so images are not read twice. */
+export function toMessageAttachmentPreviews(
+  pending: PendingAttachment[],
+  payload: OrchestratorAttachment[],
+): MessageAttachmentPreview[] {
+  const unused = [...payload]
+  return pending.map((item) => {
+    const idx = unused.findIndex((p) => p.name === item.name)
+    const hit = idx >= 0 ? unused.splice(idx, 1)[0] : undefined
+    const mimeType =
+      hit?.mimeType ||
+      guessAttachmentMime(item.file) ||
+      (item.kind === 'image' ? 'image/jpeg' : 'application/octet-stream')
+    const kind: 'image' | 'file' =
+      item.kind === 'image' || mimeType.startsWith('image/') ? 'image' : 'file'
+    return {
+      name: item.name,
+      kind,
+      mimeType,
+      sizeLabel: item.sizeLabel,
+      previewUrl:
+        kind === 'image' && hit?.dataBase64
+          ? `data:${mimeType};base64,${hit.dataBase64}`
+          : undefined,
+    }
+  })
 }
 
 export function uid(prefix: string) {
@@ -295,6 +357,16 @@ export function failureLabel(kind?: MessageFailureKind) {
   if (kind === 'write') return '写入失败'
   if (kind === 'generation') return '生成失败'
   return '请求失败'
+}
+
+/** Prefer rich summary UI when the reply has lists / bold / multi-line structure. */
+export function shouldRenderRichAssistantContent(text: string) {
+  const t = text.trim()
+  if (!t) return false
+  if (t.includes('\n')) return true
+  if (/\*\*[^*]+\*\*/.test(t)) return true
+  if (/^(?:[-*•]|\d+[.)、])\s+/m.test(t)) return true
+  return false
 }
 
 /** Plain text for mobile TTS — strip markdown noise from assistant replies. */

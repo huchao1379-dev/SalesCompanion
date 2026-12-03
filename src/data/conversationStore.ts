@@ -43,17 +43,45 @@ function titleFrom(state: ConversationState): string {
   const firstUser = state.messages.find((m) => m.role === 'user')
   const text = firstUser?.content?.replace(/\s+/g, ' ').trim()
   if (text) return text.slice(0, 32) + (text.length > 32 ? '…' : '')
+  const attachName = firstUser?.attachments?.[0]?.name?.trim()
+  if (attachName) return attachName.slice(0, 32) + (attachName.length > 32 ? '…' : '')
   return '新对话'
 }
 
 function previewFrom(state: ConversationState): string {
   for (let i = state.messages.length - 1; i >= 0; i -= 1) {
     const m = state.messages[i]
-    if (!m?.content?.trim()) continue
-    const text = m.content.replace(/\s+/g, ' ').trim()
-    return text.slice(0, 48) + (text.length > 48 ? '…' : '')
+    if (m?.content?.trim()) {
+      const text = m.content.replace(/\s+/g, ' ').trim()
+      return text.slice(0, 48) + (text.length > 48 ? '…' : '')
+    }
+    const attachName = m?.attachments?.[0]?.name?.trim()
+    if (attachName) {
+      const count = m.attachments?.length || 1
+      return count > 1 ? `附件 ${count} 个 · ${attachName}` : `附件 · ${attachName}`
+    }
   }
   return '暂无消息'
+}
+
+/** Drop oversized inline previews so localStorage does not blow the quota. */
+const MAX_PREVIEW_CHARS = 350_000
+
+function sanitizeMessagePreviews(state: ConversationState): ConversationState {
+  let changed = false
+  const messages = state.messages.map((m) => {
+    if (!m.attachments?.some((a) => (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS)) {
+      return m
+    }
+    changed = true
+    return {
+      ...m,
+      attachments: m.attachments.map((a) =>
+        (a.previewUrl?.length || 0) > MAX_PREVIEW_CHARS ? { ...a, previewUrl: undefined } : a,
+      ),
+    }
+  })
+  return changed ? { ...state, messages } : state
 }
 
 function readLibrary(): ConversationLibrary {
@@ -110,7 +138,10 @@ export function loadConversation(): ConversationState {
 }
 
 export function saveConversation(state: ConversationState) {
-  const next: ConversationState = { ...state, updatedAt: new Date().toISOString() }
+  const next: ConversationState = sanitizeMessagePreviews({
+    ...state,
+    updatedAt: new Date().toISOString(),
+  })
   const lib = readLibrary()
   lib.byId[next.conversationId] = next
   lib.activeId = next.conversationId

@@ -12,10 +12,32 @@ import {
 } from '../llm/deepseek.js'
 import type { LlmSuccessMode } from '../llm/types.js'
 import { generalAssistOutputSchema } from '../llm/schemas.js'
-import { GENERAL_ASSIST_SYSTEM, GENERAL_ASSIST_TOOL_ADDENDUM } from './prompts.js'
+import {
+  buildGeneralAssistSystem,
+  GENERAL_ASSIST_TOOL_ADDENDUM,
+} from './prompts.js'
+import { extractAttachmentVisionAnswer } from './attachments.js'
+import { looksLikeModelQuestion } from './modelQuestion.js'
 import { generalAssistTools } from '../tools/webTools.js'
-import { hasWebFetch, hasWebSearch } from '../config.js'
+import {
+  activeChatProvider,
+  activeLlmModelLabel,
+  activeLlmModelName,
+  chatProviderLabel,
+  hasWebFetch,
+  hasWebSearch,
+} from '../config.js'
 import { nowIsoInZone } from '../util/datetime.js'
+
+function currentAssistSystem() {
+  const modelId = activeLlmModelName()
+  const modelLabel = activeLlmModelLabel()
+  return buildGeneralAssistSystem({
+    modelId,
+    modelLabel,
+    llmEnabled: hasLlm(),
+  })
+}
 
 function uid(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`
@@ -81,7 +103,7 @@ async function parseAssistJsonOrRepair(
     return parseAssistJson(raw)
   } catch {
     const { data } = await chatStructured({
-      system: `${GENERAL_ASSIST_SYSTEM}
+      system: `${currentAssistSystem()}
 
 【修复模式】上一次输出不是合法 JSON（常见：字符串内未转义的引号/换行）。
 请根据用户问题与 toolResults 重新输出【一个】合法 JSON 对象；字符串内的双引号必须写成 \\"；不要 Markdown。`,
@@ -91,7 +113,7 @@ async function parseAssistJsonOrRepair(
         brokenModelOutput: String(raw || '').slice(0, 6000),
       }),
       temperature: 0,
-      maxTokens: 900,
+      maxTokens: 1600,
       schema: generalAssistOutputSchema,
     })
     return data
@@ -116,6 +138,60 @@ export function heuristicAssist(
 } {
   const t = utterance.trim()
   const ctx = accountName ? `（当前对话客户：${accountName}）` : ''
+
+  // Vision/doc parse often succeeds even when the chat LLM times out (e.g. OpenAI unreachable,
+  // 智谱 vision still OK). Prefer that recognition over the generic sales template.
+  const visionAnswer = extractAttachmentVisionAnswer(t)
+  if (visionAnswer) {
+    return {
+      title: '图片识别',
+      answer: visionAnswer,
+      sections: [
+        {
+          heading: '说明',
+          bullets: [
+            { text: '以上内容来自附件视觉/文档识别结果。' },
+            { text: '当前聊天模型不可用时，直接展示识别原文，避免套用通用话术模板。' },
+          ],
+        },
+      ],
+      followUps: ['再详细一点', '帮我写一封跟进邮件', '仁济医院最近怎么样？'],
+      confidence: 0.82,
+    }
+  }
+
+  if (looksLikeModelQuestion(t)) {
+    const modelId = activeLlmModelName()
+    const modelLabel = activeLlmModelLabel()
+    const provider = chatProviderLabel(activeChatProvider())
+    return {
+      title: '当前模型',
+      answer: hasLlm()
+        ? `当前底层聊天模型是 ${modelId}${modelLabel !== modelId ? `（${modelLabel}）` : ''}，厂商 ${provider}。我是销售 Copilot 助手。`
+        : `当前未配置聊天模型，走规则/启发式回复（${modelLabel}）。我是销售 Copilot 助手。`,
+      sections: [
+        {
+          heading: '模型信息',
+          bullets: [
+            { text: `显示名：${modelLabel || modelId}` },
+            { text: `厂商：${provider}` },
+            {
+              text: hasLlm()
+                ? `modelId：${modelId}`
+                : 'LLM 未启用，回复来自本地规则模板。',
+            },
+            {
+              text: hasLlm()
+                ? '可在标题栏或本卡片内切换厂商与模型，无需修改环境变量。'
+                : '请在 server/.env 配置 DeepSeek / OpenAI / 智谱 API Key 后重启服务。',
+            },
+          ],
+        },
+      ],
+      followUps: ['帮我写一封拜访后的跟进邮件', '你能做什么？', '仁济医院最近怎么样？'],
+      confidence: 0.95,
+    }
+  }
 
   // Hot topics / industry chatter — must win over bare「开场」in the same sentence.
   if (looksLikeHotTopicRequest(t)) {
@@ -300,6 +376,9 @@ function buildMessage(params: {
   const actions = emailDraft
     ? ([{ id: 'edit_send_email', label: '编辑并发送邮件' }] as MessageUiBlock['actions'])
     : undefined
+  const isModelIdentity = params.title === '当前模型'
+  const modelId = activeLlmModelName()
+  const modelLabel = activeLlmModelLabel()
 
   return {
     id: uid('msg'),
@@ -315,6 +394,25 @@ function buildMessage(params: {
     ui: {
       type: 'general_assist',
       title: params.title || '助手答复',
+      body: params.answer,
+      ...(isModelIdentity
+        ? {
+            metrics: [
+              { label: '显示名', value: modelLabel || modelId || '未知', tone: 'accent' as const },
+              {
+                label: '厂商',
+                value: chatProviderLabel(activeChatProvider()),
+                tone: 'good' as const,
+              },
+              {
+                label: 'modelId',
+                value: modelId || 'heuristic',
+                tone: 'neutral' as const,
+                priority: 'secondary' as const,
+              },
+            ],
+          }
+        : {}),
       sections: params.sections,
       followUps: params.followUps,
       examples: params.followUps,
@@ -335,6 +433,21 @@ export const generalAssistAgent: DomainAgent = {
     const webTools = generalAssistTools()
     const webEnabled = hasWebSearch() || hasWebFetch()
 
+    // Deterministic: never ask the LLM to invent its own model name.
+    if (looksLikeModelQuestion(ctx.utterance)) {
+      return {
+        messages: [
+          buildMessage({
+            ...fallback,
+            sources: [],
+            usedWeb: false,
+            mode: hasLlm() ? llmSuccessMode() : 'heuristic',
+          }),
+        ],
+        mode: hasLlm() ? llmSuccessMode() : 'heuristic',
+      }
+    }
+
     if (!hasLlm()) {
       return {
         messages: [
@@ -346,10 +459,13 @@ export const generalAssistAgent: DomainAgent = {
           }),
         ],
         mode: 'heuristic',
-        fallbackReason: 'LLM 未配置（DeepSeek / OpenAI）',
+        fallbackReason: 'LLM 未配置（DeepSeek / OpenAI / 智谱）',
       }
     }
 
+    const modelId = activeLlmModelName()
+    const modelLabel = activeLlmModelLabel()
+    const assistSystem = currentAssistSystem()
     const payload = {
       utterance: ctx.utterance,
       now: nowIsoInZone(),
@@ -368,18 +484,19 @@ export const generalAssistAgent: DomainAgent = {
         fetch: hasWebFetch(),
       },
       crmHint: ctx.memory.accountName || null,
+      llmModel: { modelId, modelLabel, llmEnabled: true },
     }
 
     try {
       if (webTools.length > 0) {
         const { finalText, toolResults, mode: toolMode } = await chatWithTools({
-          system: `${GENERAL_ASSIST_SYSTEM}\n\n${GENERAL_ASSIST_TOOL_ADDENDUM}
+          system: `${assistSystem}\n\n${GENERAL_ASSIST_TOOL_ADDENDUM}
 
 【输出】工具调用结束后，最终回复必须是单个合法 JSON 对象（不要 Markdown）。字符串内双引号请转义为 \\"。`,
           user: JSON.stringify(payload),
           tools: webTools,
           temperature: 0.4,
-          maxTokens: 900,
+          maxTokens: 1600,
           maxToolRounds: 3,
         })
         const data = await parseAssistJsonOrRepair(finalText, payload, toolResults)
@@ -434,10 +551,10 @@ export const generalAssistAgent: DomainAgent = {
       }
 
       const { data, mode } = await chatStructured({
-        system: GENERAL_ASSIST_SYSTEM,
+        system: assistSystem,
         user: JSON.stringify(payload),
         temperature: 0.4,
-        maxTokens: 900,
+        maxTokens: 1600,
         schema: generalAssistOutputSchema,
       })
       return {
@@ -462,14 +579,21 @@ export const generalAssistAgent: DomainAgent = {
       }
     } catch (error) {
       const reason = formatGeneralAssistError(error)
-      const failNote = webEnabled
-        ? `（模型调用失败：${reason}；已回落模板，联网工具可能未使用。）`
-        : `（模型调用失败：${reason}；已回落模板。）`
+      const usedVisionFallback = Boolean(extractAttachmentVisionAnswer(ctx.utterance))
+      // When vision already answered the question, don't scare users with an unrelated
+      // OpenAI timeout banner (common when UI selected 智谱 but env still defaults OpenAI).
+      const answer = usedVisionFallback
+        ? fallback.answer
+        : `${fallback.answer}\n\n${
+            webEnabled
+              ? `（模型调用失败：${reason}；已回落模板，联网工具可能未使用。）`
+              : `（模型调用失败：${reason}；已回落模板。）`
+          }`
       return {
         messages: [
           buildMessage({
             ...fallback,
-            answer: `${fallback.answer}\n\n${failNote}`,
+            answer,
             sources: [],
             usedWeb: false,
             mode: 'heuristic',

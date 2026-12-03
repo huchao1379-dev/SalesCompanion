@@ -1,8 +1,10 @@
-import { chatStructured, hasLlm } from '../llm/deepseek.js'
+import { activeLlmModelLabel, activeLlmModelName, hasLlm } from '../config.js'
+import { chatStructured } from '../llm/deepseek.js'
 import { formatLlmTransportError } from '../llm/errors.js'
 import { clarifyOutputSchema } from '../llm/schemas.js'
 import type { AgentMessage, MessageUiBlock } from '../types.js'
 import type { ConversationTurn } from './agentTypes.js'
+import { looksLikeModelQuestion } from './modelQuestion.js'
 import { CLARIFY_SYSTEM } from './prompts.js'
 
 function uid(prefix: string) {
@@ -32,6 +34,7 @@ function focusLabel(focus?: ClarifyOptions['focus']) {
   if (focus === 'capability') return '能力说明'
   if (focus === 'greeting') return '开始使用'
   if (focus === 'ambiguous') return '需要确认'
+  if (focus === 'none') return '助手说明'
   return '补充信息'
 }
 
@@ -79,6 +82,22 @@ export function heuristicClarify(utterance: string, opts?: ClarifyOptions): Agen
     'Hospital Alpha 的开放商机',
   ])].slice(0, 3)
 
+  // Safety net if a model question was misrouted into Clarify.
+  if (looksLikeModelQuestion(t)) {
+    const modelId = activeLlmModelName()
+    const modelLabel = activeLlmModelLabel()
+    const reply = hasLlm()
+      ? `当前底层聊天模型是 ${modelId}${modelLabel !== modelId ? `（${modelLabel}）` : ''}。我是销售 Copilot 助手。`
+      : `当前未配置聊天模型，走规则/启发式回复（${modelLabel}）。我是销售 Copilot 助手。`
+    return makeClarifyMessage({
+      reply,
+      question: '还需要我帮你做什么？',
+      examples: ['帮我写一封拜访后的跟进邮件', '仁济医院最近怎么样？', '监护仪开场话术怎么讲'],
+      confidence: 0.9,
+      focus: 'none',
+    })
+  }
+
   if (focus === 'capability' || /你能做|能做什么|有什么功能|怎么用|你会什么|帮我什么|告诉我你能|capabilities|what can you/i.test(t)) {
     const reply = snippet
       ? `你在问「${snippet}」——我能录入拜访草稿、查客户画像/订单物流、写工作小结，也能帮你写话术/邮件、做会议准备；配置联网后还可检索公开网页资料。`
@@ -98,12 +117,12 @@ export function heuristicClarify(utterance: string, opts?: ClarifyOptions): Agen
 
   if (
     focus === 'greeting' ||
-    /你是谁|你叫什么|介绍一下你自己|who are you/i.test(t) ||
+    /你是谁|你叫什么|介绍一下你自己|你是什么(?!模型)|who are you/i.test(t) ||
     (/你好|嗨|在吗|hello|hi\b/i.test(lower) && t.length < 12)
   ) {
     return makeClarifyMessage({
       reply:
-        /你是谁|你叫什么|介绍一下你自己|who are you/i.test(t)
+        /你是谁|你叫什么|介绍一下你自己|你是什么(?!模型)|who are you/i.test(t)
           ? '我是销售 Copilot，面向一线销售的 CRM 助手：可录入拜访草稿、查客户画像/订单物流、写工作小结，也能帮写话术/邮件；配置联网后还可检索公开资料。'
           : '你好，我是销售 Copilot。可以录入拜访、查客户/订单，也能写话术邮件或检索公开资料。',
       question: '今天想先做哪件事？',
@@ -204,7 +223,7 @@ export async function buildClarifyReply(
   opts?: ClarifyOptions,
 ): Promise<{
   message: AgentMessage
-  mode: 'deepseek' | 'openai' | 'heuristic'
+  mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'
   llmError?: string
 }> {
   const fallback = heuristicClarify(utterance, opts)

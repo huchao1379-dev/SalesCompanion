@@ -70,11 +70,13 @@ import {
   classifyFailure,
   followupActionFromPulse,
   formatBytes,
+  guessAttachmentMime,
   isWorkflowOwnedDraft,
   normalizeAssistantMessages,
   progressPhasesFor,
   resolveWorkflowAnchorMessageId,
   stripSpeakable,
+  toMessageAttachmentPreviews,
   toOrchestratorAttachments,
   uid,
   workflowErrorMessage,
@@ -307,7 +309,8 @@ function NativeChat({
       setLlmModelLabel(result.llmModelLabel || result.llmModel)
       setLlmModels(result.llmModels || [])
       setModelMenuOpen(false)
-      showSyncNotice(`已切换模型：${result.llmModelLabel || result.llmModel}`)
+      const providerHint = result.llmProviderLabel ? `（${result.llmProviderLabel}）` : ''
+      showSyncNotice(`已切换模型：${result.llmModelLabel || result.llmModel}${providerHint}`)
     } catch (err) {
       const detail =
         err instanceof ApiRequestError
@@ -558,7 +561,8 @@ function NativeChat({
         errors.push(`${file.name} 超过 10MB`)
         continue
       }
-      const isImage = file.type.startsWith('image/')
+      const mime = guessAttachmentMime(file)
+      const isImage = mime.startsWith('image/')
       next.push({
         id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         file,
@@ -675,6 +679,7 @@ function NativeChat({
         {
           utterance,
           turnId: assistantId,
+          llmModel: llmModelId || undefined,
           attachments: requestAttachments,
           context: {
             ...conversationRef.current.context,
@@ -930,12 +935,6 @@ function NativeChat({
     // Keep the mobile TTS gate if this send came from a voice turn (auto-speak reply).
     cancelSpeech({ keepGate: speakReplyAfterTurnRef.current })
 
-    const attachLine =
-      pending.length === 0
-        ? ''
-        : `【附件 ${pending.length}】${pending.map((a) => `${a.name}（${a.sizeLabel}）`).join('、')}`
-    const utterance = [attachLine, trimmed || '请结合附件帮我处理'].filter(Boolean).join('\n')
-
     let payloadAttachments: OrchestratorAttachment[] = []
     if (pending.length) {
       try {
@@ -946,12 +945,20 @@ function NativeChat({
       }
     }
 
+    const messageAttachments = pending.length
+      ? toMessageAttachmentPreviews(pending, payloadAttachments)
+      : []
+    // Bubble shows images/files + the user's own words; API gets a fallback when text is empty.
+    const displayContent = trimmed
+    const utterance = trimmed || (pending.length ? '请结合附件帮我处理' : '')
+
     const stamp = new Date().toISOString()
     const userMsg: AgentMessage = {
       id: uid('user'),
       role: 'user',
       agent_name: '你',
-      content: utterance,
+      content: displayContent,
+      attachments: messageAttachments.length ? messageAttachments : undefined,
       sources: pending.map((a) => ({
         kind: 'other' as const,
         label: a.name,
@@ -1401,6 +1408,7 @@ function NativeChat({
               setInput(text)
               window.setTimeout(() => inputRef.current?.focus(), 40)
             }}
+            onContextChip={onContextChip}
             onPersistWorkflow={persistWorkflow}
             onConfirmWorkflowStep={handleWorkflowConfirm}
             onSkipWorkflowStep={handleWorkflowSkip}
@@ -1415,6 +1423,16 @@ function NativeChat({
             }}
             onRetryDraft={(draft) => {
               void handleConfirm({ ...draft, syncStatus: 'Draft' })
+            }}
+            modelSwitch={{
+              modelId: llmModelId,
+              modelLabel: llmModelLabel,
+              models: llmModels,
+              switching: modelSwitching,
+              disabled: !canSwitchModel,
+              onSelect: (modelId) => {
+                void onSelectLlmModel(modelId)
+              },
             }}
           />
         )}

@@ -65,7 +65,7 @@ export async function maybePolishOverview(
   template: string,
   messages: AgentMessage[],
   utterance: string,
-): Promise<{ overview: string; mode: 'deepseek' | 'openai' | 'heuristic'; promptVersion: string }> {
+): Promise<{ overview: string; mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'; promptVersion: string }> {
   const version = promptVersion('compose')
   if (!hasLlm()) {
     return { overview: template, mode: 'heuristic', promptVersion: version }
@@ -94,7 +94,7 @@ export async function maybePolishOverview(
 export async function composeQueryAccountMessages(
   messages: AgentMessage[],
   ctx: AgentContext,
-): Promise<{ messages: AgentMessage[]; mode: 'deepseek' | 'openai' | 'heuristic'; promptVersion: string }> {
+): Promise<{ messages: AgentMessage[]; mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'; promptVersion: string }> {
   if (messages.length === 0) {
     return { messages, mode: 'heuristic', promptVersion: promptVersion('compose') }
   }
@@ -132,6 +132,72 @@ export async function composeQueryAccountMessages(
     content:
       message.content.length > 120 && message.ui
         ? message.content.slice(0, 100).replace(/\s+$/, '') + '…'
+        : message.content,
+  }))
+
+  return {
+    messages: [overview, ...details],
+    mode: polished.mode,
+    promptVersion: polished.promptVersion,
+  }
+}
+
+/**
+ * Multi-skill autonomous turn: one overview + keep the latest card per agent.
+ * Uses planner final.answer as template when present.
+ */
+export async function composePlannerMultiSkillMessages(params: {
+  messages: AgentMessage[]
+  utterance: string
+  plannerAnswer?: string
+  followUps?: string[]
+  usedTools?: string[]
+}): Promise<{ messages: AgentMessage[]; mode: 'deepseek' | 'openai' | 'zhipu' | 'heuristic'; promptVersion: string }> {
+  const { messages, utterance, plannerAnswer, followUps, usedTools } = params
+  if (messages.length === 0) {
+    return { messages, mode: 'heuristic', promptVersion: promptVersion('compose') }
+  }
+
+  const bits = messages.map((m) => `${m.agent_name}: ${m.content.slice(0, 120)}`).filter(Boolean)
+  const template =
+    (plannerAnswer && plannerAnswer.trim()) ||
+    (bits.length ? `已完成 ${bits.length} 项：${bits.join('；').slice(0, 200)}` : '已按你的请求处理完毕。')
+
+  const polished = await maybePolishOverview(template, messages, utterance)
+  const sources = dedupeSources(messages.flatMap((m) => m.sources || []))
+  const confidence = clamp(
+    messages.reduce((min, m) => Math.min(min, m.confidence > 0 ? m.confidence : 1), 1),
+  )
+  const overview: AgentMessage = {
+    id: uid('msg'),
+    role: 'assistant',
+    agent_id: 'Orchestrator',
+    agent_name: '销售 Copilot',
+    content: polished.overview,
+    sources: sources.length ? sources : [{ kind: 'other', label: 'Planner', ref: 'planner' }],
+    confidence: sources.length ? confidence : Math.min(confidence, 0.55),
+    confidence_kind: 'composite',
+    agent_chain: [
+      'Orchestrator',
+      'Planner',
+      ...(usedTools || []).slice(0, 6),
+      ...messages.map((m) => m.agent_id || m.agent_name).filter(Boolean),
+    ].filter((v, i, arr) => arr.indexOf(v) === i),
+    createdAt: new Date().toISOString(),
+    ui: {
+      type: 'general_assist',
+      title: '综合答复',
+      followUps,
+      examples: followUps,
+      tone: 'info',
+    },
+  }
+
+  const details = messages.map((message) => ({
+    ...message,
+    content:
+      message.content.length > 140 && message.ui
+        ? `${message.content.slice(0, 120).replace(/\s+$/, '')}…`
         : message.content,
   }))
 

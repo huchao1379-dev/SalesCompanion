@@ -53,7 +53,7 @@ function formatClock(now: Date) {
 }
 
 function formatDateLabel(now: Date) {
-  return now.toLocaleDateString('en-US', {
+  return now.toLocaleDateString('zh-CN', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -111,7 +111,7 @@ export function HomeDashboard({
   const [now, setNow] = useState(() => new Date())
   const [metrics, setMetrics] = useState<HomeMetrics>(() => computeHomeMetrics(listDrafts()))
   const [selectedDay, setSelectedDay] = useState(() => new Date().getDate())
-  const [agendaOpen, setAgendaOpen] = useState(false)
+  const [agendaOpen, setAgendaOpen] = useState(true)
   const [insightTasksTick, setInsightTasksTick] = useState(0)
   const messageCount = MOCK_MESSAGE_COUNT
   const messageBadge = messageCount > 99 ? '99+' : String(messageCount)
@@ -137,7 +137,7 @@ export function HomeDashboard({
     })
   }, [])
 
-  const monthLabel = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  const monthLabel = now.toLocaleDateString('zh-CN', { month: 'long', year: 'numeric' })
   const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`
   const events = useMemo(() => buildMonthEvents(new Date(now)), [dayKey])
   const taskDays = useMemo(
@@ -152,7 +152,7 @@ export function HomeDashboard({
   /* eslint-disable react-hooks/set-state-in-effect -- keep the calendar selection aligned when the day rolls over. */
   useEffect(() => {
     setSelectedDay(now.getDate())
-    setAgendaOpen(false)
+    setAgendaOpen(true)
   }, [dayKey])
   /* eslint-enable react-hooks/set-state-in-effect */
 
@@ -178,8 +178,8 @@ export function HomeDashboard({
 
   const isSelectedToday = selectedDay === now.getDate()
   const agendaTitle = isSelectedToday
-    ? "Today's Agenda"
-    : `${now.toLocaleDateString('en-US', { month: 'short' })} ${selectedDay} Agenda`
+    ? '今日安排'
+    : `${now.getMonth() + 1}月${selectedDay}日安排`
 
   const legend = useMemo(() => {
     const counts: Record<CalEventType, number> = {
@@ -242,16 +242,16 @@ export function HomeDashboard({
         <article className="metric-card" role="listitem">
           <div className="metric-card__head">
             <ProgressRing value={quarterlyPct} size={52} stroke={6} />
-            <span className="status-pill status-pill--active">Active</span>
+            <span className="status-pill status-pill--active">进行中</span>
           </div>
-          <p className="metric-card__title">Quarterly Performance</p>
+          <p className="metric-card__title">季度业绩</p>
           <p className="metric-card__value">${quarterlyWon}K</p>
           <p className="metric-card__meta metric-card__meta--row">
-            <span>Target</span>
+            <span>目标</span>
             <span>${quarterlyTarget}K</span>
           </p>
           <p className="metric-card__meta metric-card__meta--row">
-            <span>Won/Total</span>
+            <span>已赢/总数</span>
             <span>3/10</span>
           </p>
         </article>
@@ -259,9 +259,9 @@ export function HomeDashboard({
         <article className="metric-card" role="listitem">
           <div className="metric-card__head">
             <ProgressRing value={coveragePct} size={52} stroke={6} />
-            <span className="status-pill status-pill--strong">Strong</span>
+            <span className="status-pill status-pill--strong">良好</span>
           </div>
-          <p className="metric-card__title">Client Coverage</p>
+          <p className="metric-card__title">客户覆盖</p>
           <p className="metric-card__value">
             {coverageTouched}/{coverageTotal}
           </p>
@@ -270,9 +270,9 @@ export function HomeDashboard({
         <article className="metric-card" role="listitem">
           <div className="metric-card__head">
             <ProgressRing value={momentumPct} size={52} stroke={6} />
-            <span className="status-pill status-pill--hot">Hot</span>
+            <span className="status-pill status-pill--hot">活跃</span>
           </div>
-          <p className="metric-card__title">Weekly Momentum</p>
+          <p className="metric-card__title">本周动能</p>
           <p className="metric-card__value">
             {momentumUp}/{momentumDown}
           </p>
@@ -286,15 +286,15 @@ export function HomeDashboard({
               <IconCalendar />
             </span>
             <div>
-              <p className="cal-card__eyebrow">Monthly Calendar</p>
               <strong>{monthLabel}</strong>
+              <p className="cal-card__sub">点选日期查看安排</p>
             </div>
           </div>
-          <span className="status-pill status-pill--warn">{overdue} overdue</span>
+          <span className="status-pill status-pill--warn">{overdue} 待跟进</span>
         </header>
 
         <div className="cal-card__week" aria-hidden>
-          {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+          {['日', '一', '二', '三', '四', '五', '六'].map((d, i) => (
             <span key={`${d}-${i}`}>{d}</span>
           ))}
         </div>
@@ -318,7 +318,7 @@ export function HomeDashboard({
                 aria-label={`${monthLabel} ${cell.day}`}
                 onClick={() => {
                   setSelectedDay(cell.day as number)
-                  setAgendaOpen(false)
+                  setAgendaOpen(true)
                 }}
               >
                 <span className="cal-card__day-num">{cell.day}</span>
@@ -360,7 +360,7 @@ export function HomeDashboard({
               <strong>{agendaTitle}</strong>
             </span>
             <span className="cal-agenda__head-right">
-              {agendaCount} tasks
+              {agendaCount} 项
               <span className="cal-agenda__chevron" aria-hidden>
                 ›
               </span>
@@ -369,7 +369,7 @@ export function HomeDashboard({
 
           {agendaOpen ? (
             agendaCount === 0 ? (
-              <p className="cal-agenda__empty muted">该日暂无安排</p>
+              <p className="cal-agenda__empty muted">该日暂无安排，可点底部「新建拜访」添加</p>
             ) : (
               <ul className="cal-agenda__list">
                 {selectedAgenda.map((item) => (
@@ -383,7 +383,10 @@ export function HomeDashboard({
                         {agendaIcon(item.type)}
                       </span>
                       <span className="cal-agenda__body">
-                        <span className="cal-agenda__title">{item.title}</span>
+                        <span className="cal-agenda__title-row">
+                          <span className="cal-agenda__title">{item.title}</span>
+                          <span className="cal-agenda__time">{item.time}</span>
+                        </span>
                         <span className="cal-agenda__meta">
                           <IconPin />
                           {item.location}
